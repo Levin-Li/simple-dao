@@ -297,6 +297,64 @@
 
             </plugin>
 
+            <!-- 校验公开的生成期配置说明及包内两个索引实际进入插件构件。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>verify-default-probe-guide</id>
+                        <phase>verify</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration><target>
+                            <delete dir="${project.build.directory}/default-probe-doc-check"/>
+                            <unzip src="${project.build.directory}/${project.build.finalName}.jar"
+                                   dest="${project.build.directory}/default-probe-doc-check">
+                                <patternset><include name="AGENTS.md"/><include name="README.md"/>
+                                    <include name="生成期默认值探针指南.md"/>
+                                    <include name="生成期默认值探针设计.md"/>
+                                    <include name="生成期默认值探针实现说明.md"/>
+                                    <include name="生成期默认值探针开发指南.md"/>
+                                    <include name="模块使用与二次开发规范.md"/></patternset>
+                            </unzip>
+                            <fail message="生成期探针指南或包内入口缺失">
+                                <condition><not><and>
+                                    <available file="${project.build.directory}/default-probe-doc-check/AGENTS.md"/>
+                                    <available file="${project.build.directory}/default-probe-doc-check/README.md"/>
+                                    <filesmatch file1="${project.basedir}/src/main/resources/生成期默认值探针指南.md"
+                                                file2="${project.build.directory}/default-probe-doc-check/生成期默认值探针指南.md"/>
+                                    <filesmatch file1="${project.basedir}/src/main/resources/生成期默认值探针设计.md"
+                                                file2="${project.build.directory}/default-probe-doc-check/生成期默认值探针设计.md"/>
+                                    <filesmatch file1="${project.basedir}/src/main/resources/生成期默认值探针实现说明.md"
+                                                file2="${project.build.directory}/default-probe-doc-check/生成期默认值探针实现说明.md"/>
+                                    <filesmatch file1="${project.basedir}/src/main/resources/生成期默认值探针开发指南.md"
+                                                file2="${project.build.directory}/default-probe-doc-check/生成期默认值探针开发指南.md"/>
+                                    <filesmatch file1="${project.basedir}/src/main/resources/模块使用与二次开发规范.md"
+                                                file2="${project.build.directory}/default-probe-doc-check/模块使用与二次开发规范.md"/>
+                                </and></not></condition>
+                            </fail>
+                            <loadfile property="probe.agents" srcFile="${project.build.directory}/default-probe-doc-check/AGENTS.md" encoding="UTF-8"/>
+                            <loadfile property="probe.readme" srcFile="${project.build.directory}/default-probe-doc-check/README.md" encoding="UTF-8"/>
+                            <fail message="插件包入口未链接生成期探针指南">
+                                <condition><not><and>
+                                    <contains string="${probe.agents}" substring="生成期默认值探针指南.md"/>
+                                    <contains string="${probe.readme}" substring="生成期默认值探针指南.md"/>
+                                    <contains string="${probe.agents}" substring="生成期默认值探针设计.md"/>
+                                    <contains string="${probe.readme}" substring="生成期默认值探针设计.md"/>
+                                    <contains string="${probe.agents}" substring="生成期默认值探针实现说明.md"/>
+                                    <contains string="${probe.readme}" substring="生成期默认值探针实现说明.md"/>
+                                    <contains string="${probe.agents}" substring="生成期默认值探针开发指南.md"/>
+                                    <contains string="${probe.readme}" substring="生成期默认值探针开发指南.md"/>
+                                    <contains string="${probe.agents}" substring="模块使用与二次开发规范.md"/>
+                                    <contains string="${probe.readme}" substring="模块使用与二次开发规范.md"/>
+                                </and></not></condition>
+                            </fail>
+                        </target></configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
         </plugins>
     </build>
 

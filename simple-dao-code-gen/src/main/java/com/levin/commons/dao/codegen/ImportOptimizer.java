@@ -1,6 +1,5 @@
 package com.levin.commons.dao.codegen;
 
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.NodeList;
@@ -38,7 +37,7 @@ public class ImportOptimizer {
 
     public static String optimizeImports(String fileName, String sourceCode) {
         try {
-            return optimizeImports(fileName, StaticJavaParser.parse(sourceCode)).toString();
+            return optimizeImports(fileName, CodegenJavaParser.parse(sourceCode)).toString();
         } catch (Exception e) {
             log.warn("[{}] javaparser-解析源码失败,{}", fileName, e.getMessage(), e);
             return sourceCode;
@@ -784,7 +783,7 @@ public class ImportOptimizer {
 
     private static Optional<Set<String>> resolvePublicStaticMemberNamesFromSource(Path sourceFile) {
         try {
-            CompilationUnit sourceCu = StaticJavaParser.parse(sourceFile);
+            CompilationUnit sourceCu = CodegenJavaParser.parse(sourceFile);
             String topLevelName = sourceFile.getFileName().toString().replaceFirst("\\.java$", "");
 
             TypeDeclaration<?> typeDeclaration = sourceCu.getTypes().stream()

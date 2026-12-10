@@ -9,7 +9,6 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONWriter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
@@ -71,7 +70,6 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.convert.converter.GenericConverter;
 import org.springframework.util.*;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -485,7 +483,7 @@ public final class ServiceModelCodeGenerator {
     static String removeConflictingImports(String fileName, String source) {
         try {
             // 只在存在不同全限定名的同名单类型导入时调整，保留其余生成格式。
-            CompilationUnit original = StaticJavaParser.parse(source);
+            CompilationUnit original = CodegenJavaParser.parse(source);
             Map<String, Set<String>> bySimpleName = original.getImports().stream()
                     .filter(imp -> !imp.isStatic() && !imp.isAsterisk())
                     .map(imp -> imp.getNameAsString())
@@ -589,7 +587,7 @@ public final class ServiceModelCodeGenerator {
 
                 logger.info("*** 解析Java源文件：" + classFilePath);
 
-                CompilationUnit unit = StaticJavaParser.parse(javaFile);
+                CompilationUnit unit = CodegenJavaParser.parse(javaFile);
 
                 for (TypeDeclaration<?> type : unit.getTypes()) {
                     srcFileMap.put(classPkgName + "." + type.getNameAsString(), new CUnit().setFileName(classFilePath).setType(type).setCompilationUnit(unit));
@@ -671,6 +669,9 @@ public final class ServiceModelCodeGenerator {
             return;
         }
 
+
+        // 在生成任何文件前核对探针目标，防止错误配置被静默忽略。
+        DefaultEntityProbe.validateTargets(classList, genParams == null ? null : genParams.get(DefaultEntityProbe.CONFIG_KEY));
 
         hasEntityClass(true);
 
@@ -2724,7 +2725,7 @@ public final class ServiceModelCodeGenerator {
         if (file.getName().trim().toLowerCase().endsWith(".java")) {
             try {
 
-                CompilationUnit cu = StaticJavaParser.parse(String.join("\n", lines));
+                CompilationUnit cu = CodegenJavaParser.parse(String.join("\n", lines));
 
                 //2、格式化后比较
                 lines = Arrays.asList(cu.toString().split("[\r\n]"));
@@ -2915,7 +2916,7 @@ public final class ServiceModelCodeGenerator {
 
             if (isJavaSrcFile) {
                 try {
-                    CompilationUnit cu = StaticJavaParser.parse(newCompactContent);
+                    CompilationUnit cu = CodegenJavaParser.parse(newCompactContent);
 
                     //删除注释代码后再比较
                     if (isIgnoreCodeCommentChange()) {
@@ -3224,9 +3225,9 @@ public final class ServiceModelCodeGenerator {
 
         Object defaultEntityInstance = entityClass.newInstance();
 
-        //初始化
-        com.levin.commons.utils.ClassUtils.invokeMethodByAnnotationTag(defaultEntityInstance, true, PostConstruct.class);
-        com.levin.commons.utils.ClassUtils.invokeMethodByAnnotationTag(defaultEntityInstance, true, PrePersist.class);
+        // 仅在生成期按显式配置提供临时必填值，并在读取字段默认值前恢复。
+        boolean probeUsed = DefaultEntityProbe.initialize(defaultEntityInstance,
+                entityMapping == null ? null : entityMapping.get(DefaultEntityProbe.CONFIG_KEY));
 
         List<FieldModel> fieldModelList = new ArrayList<>();
 
@@ -3798,6 +3799,9 @@ public final class ServiceModelCodeGenerator {
 
             //如果是创建对象，但是有初始化默认值
             if (isCreateObj && defaultFieldValue != null) {
+
+                // 不允许生命周期回调把临时探针传播到其他默认值。
+                if (probeUsed) DefaultEntityProbe.rejectLeakedProbe(defaultFieldValue.toString());
 
                 fieldModel.setHasDefaultValue(true)
                         .setDefaultValue(toJsonStr(defaultFieldValue.toString()));
