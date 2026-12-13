@@ -156,6 +156,14 @@ class JsonProgrammaticBuilderTest {
     }
 
     @Test
+    void mutationsRejectMultiValuedPathsBeforeBuildingStatements() {
+        UpdateDaoImpl<TestUser> dao = new UpdateDaoImpl<>(stubDao(), false, TestUser.class, "u");
+        assertThrows(StatementBuildException.class, () -> dao.jsonSet("logs", "$[0 to 2].text", "x"));
+        assertThrows(StatementBuildException.class, () -> dao.jsonRemove("logs", "$.a", "$.**.text"));
+        assertThrows(StatementBuildException.class, () -> dao.jsonReplace("logs", "$.items?(@.active == true)", "x"));
+    }
+
+    @Test
     void updateDaoShouldRejectWildcardJsonPathForMutation() {
         UpdateDaoImpl<TestUser> dao = new UpdateDaoImpl<>(stubDao(), false, TestUser.class, "u");
 

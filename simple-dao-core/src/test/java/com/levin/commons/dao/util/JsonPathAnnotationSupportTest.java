@@ -98,6 +98,19 @@ class JsonPathAnnotationSupportTest {
     }
 
     @Test
+    void quotedKeysAreNotPathOperators() {
+        String path = "$.\"a[*]\".\"a\\\".**\".\"?(x)\"";
+        JsonPathSpec spec = JsonPathSpec.parse(path);
+        assertEquals(path, spec.getRawPath());
+        assertTrue(spec.isScalarOnlyAllowed());
+        assertFalse(spec.isWildcard());
+        assertTrue(JsonPathSpec.parse(path + "[*]").isWildcard());
+        assertTrue(JsonPathSpec.parse("$.items.*").isMultiValued());
+        assertTrue(JsonPathSpec.parse("$.items[0, 2]").isMultiValued());
+        assertTrue(JsonPathSpec.parse("$.items[ * ]").isWildcard());
+    }
+
+    @Test
     void jsonPathSpecShouldRejectUnsafeOrRelativePath() {
         assertThrows(IllegalArgumentException.class, () -> JsonPathSpec.parse("profile.name"));
         assertThrows(IllegalArgumentException.class, () -> JsonPathSpec.parse("$.profile['name']"));

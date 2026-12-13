@@ -31,6 +31,8 @@ Simple DAO 的核心价值不是“换一个 ORM”，而是把业务系统里�
 
 **[Simple DAO 完整操作手册](./manual.md)**
 
+批量写入前请参阅[分批创建与事务边界](./manual.md#510-分批创建)。JSON 局部更新的路径限制见[JSON Path 例子](./manual.md#15-json-path-例子)。
+
 ## 30 秒看懂
 
 把查询条件写进 DTO：

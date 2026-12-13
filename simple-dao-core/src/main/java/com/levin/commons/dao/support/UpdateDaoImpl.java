@@ -275,8 +275,8 @@ public class UpdateDaoImpl<T>
 
         JsonPathSpec jsonPathSpec = JsonPathSpec.parse(jsonPath);
 
-        if (jsonPathSpec.isWildcard()) {
-            throw new StatementBuildException("JSON 路径 [" + jsonPathSpec.getRawPath() + "] 不支持在 " + methodName + " 中使用 wildcard [*]");
+        if (jsonPathSpec.isMultiValued()) {
+            throw new StatementBuildException("JSON 路径 [" + jsonPathSpec.getRawPath() + "] 不支持在 " + methodName + " 中使用多值路径");
         }
 
         return jsonPathSpec;

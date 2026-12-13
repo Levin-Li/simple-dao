@@ -3,6 +3,8 @@ package com.levin.commons.dao.support;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
+import java.util.regex.Pattern;
+
 /**
  *
  * $                 根节点
@@ -24,6 +26,10 @@ import org.springframework.util.StringUtils;
  */
 public final class JsonPathSpec {
 
+    private static final Pattern QUOTED_KEY = Pattern.compile("\"(?:[^\"\\\\]++|\\\\.)*+\"");
+    private static final Pattern ARRAY_WILDCARD = Pattern.compile("\\[\\s*\\*\\s*]");
+    private static final Pattern MULTI_VALUE = Pattern.compile("\\.\\*|\\[[^]]*(?:,|\\s+to\\s+)[^]]+]|\\?\\s*\\(");
+
     private final String rawPath;
     private final boolean wildcard;
     private final boolean multiValued;
@@ -40,11 +46,10 @@ public final class JsonPathSpec {
         String path = rawPath.trim();
         Assert.isTrue(path.startsWith("$"), "jsonPath 必须以 $ 根节点开始");
         Assert.isTrue(!path.contains("'"), "jsonPath 不能包含单引号");
-        boolean wildcard = path.contains("[*]");
-        boolean multiValued = wildcard
-                || path.contains(".**")
-                || path.matches(".*\\[\\s*[^]]+\\s+to\\s+[^]]+].*")
-                || path.matches(".*\\?\\s*\\(.*");
+        // 只检查引号外的路径操作符，原始键名保留给 Hibernate。
+        String syntax = path.indexOf('"') < 0 ? path : QUOTED_KEY.matcher(path).replaceAll("key");
+        boolean wildcard = syntax.indexOf('*') >= 0 && ARRAY_WILDCARD.matcher(syntax).find();
+        boolean multiValued = wildcard || MULTI_VALUE.matcher(syntax).find();
         return new JsonPathSpec(path, wildcard, multiValued);
     }
 

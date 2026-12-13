@@ -1035,11 +1035,9 @@ public abstract class ConditionBuilderImpl<T extends ConditionBuilder<T, DOMAIN>
 
     private T jsonArrayContains(String entityAttrName, String jsonPath, Object value, boolean not) {
         if (disableEmptyValueFilter || !isNullOrEmptyTxt(value)) {
-            JsonPathSpec jsonPathSpec = JsonPathSpec.parse(jsonPath);
-            Assert.isTrue(jsonPathSpec.isWildcard(), "jsonContains/jsonNotContains 的 jsonPath 必须包含 [*]；文本模糊匹配请使用 jsonTextLike/jsonTextNotLike");
             Assert.isTrue(isJsonScalar(value), "jsonContains/jsonNotContains 仅支持字符串、数值或布尔数组元素；对象和嵌套数组不支持结构相等匹配");
             where(JsonExprSupport.jsonArrayContainsExpr(aroundColumnPrefix(entityAttrName),
-                    jsonPathSpec.getRawPath(), getParamPlaceholder(), not), value);
+                    jsonPath, getParamPlaceholder(), not), value);
         }
 
         return (T) this;
@@ -1053,15 +1051,8 @@ public abstract class ConditionBuilderImpl<T extends ConditionBuilder<T, DOMAIN>
     }
 
     private String jsonScalarCompareExpr(String entityAttrName, String jsonPath, String operator) {
-        JsonPathSpec jsonPathSpec = requireScalarJsonPath(jsonPath);
         return JsonExprSupport.jsonScalarCompareExpr(aroundColumnPrefix(entityAttrName),
-                jsonPathSpec.getRawPath(), operator, getParamPlaceholder());
-    }
-
-    private JsonPathSpec requireScalarJsonPath(String jsonPath) {
-        JsonPathSpec jsonPathSpec = JsonPathSpec.parse(jsonPath);
-        Assert.isTrue(jsonPathSpec.isScalarOnlyAllowed(), "JSON 标量比较不支持多值 JSON 路径");
-        return jsonPathSpec;
+                jsonPath, operator, getParamPlaceholder());
     }
 
     @Override

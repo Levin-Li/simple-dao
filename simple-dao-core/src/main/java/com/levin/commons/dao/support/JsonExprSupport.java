@@ -32,8 +32,8 @@ public abstract class JsonExprSupport {
      */
     public static String jsonArrayContainsExpr(String jsonDocumentExpr, String wildcardJsonPath,
                                                String paramExpr, boolean not) {
-        Assert.isTrue(StringUtils.hasText(wildcardJsonPath) && wildcardJsonPath.contains("[*]"),
-                "JSON 数组包含查询的 jsonPath 必须包含 [*]");
+        Assert.isTrue(JsonPathSpec.parse(wildcardJsonPath).isWildcard(),
+                "JSON 数组包含查询的 jsonPath 必须包含 [*]；文本模糊匹配请使用 jsonTextLike/jsonTextNotLike");
         String predicatePath = wildcardJsonPath.trim() + "?(@ == $value)";
         return (not ? "not " : "") + "json_exists(" + queryJsonExpr(jsonDocumentExpr) + ", '" + predicatePath
                 + "' passing " + paramExpr + " as value)";
@@ -45,8 +45,8 @@ public abstract class JsonExprSupport {
      */
     public static String jsonScalarCompareExpr(String jsonDocumentExpr, String scalarJsonPath,
                                                String operator, String paramExpr) {
-        Assert.isTrue(StringUtils.hasText(scalarJsonPath) && !scalarJsonPath.contains("[*]"),
-                "JSON 标量比较的 jsonPath 不支持 wildcard [*]");
+        Assert.isTrue(JsonPathSpec.parse(scalarJsonPath).isScalarOnlyAllowed(),
+                "JSON 标量比较的 jsonPath 不支持多值路径");
         return "json_exists(" + queryJsonExpr(jsonDocumentExpr) + ", '" + scalarJsonPath.trim()
                 + "?(@ " + operator + " $value)' passing " + paramExpr + " as value)";
     }

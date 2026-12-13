@@ -276,12 +276,11 @@ public interface MiniDao extends DeepCopier {
 
             final List<Object> tempList = new ArrayList<>(commitBatchSize);
 
-            int i = 0;
             for (Object data : entityOrDtoList) {
 
                 tempList.add(data);
                 //如果批次满
-                if (i++ % commitBatchSize == 0) {
+                if (tempList.size() == commitBatchSize) {
                     batchCreate(tempList);
                     tempList.clear();
                 }

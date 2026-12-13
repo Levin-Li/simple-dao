@@ -1053,6 +1053,12 @@ public void checkParams() {
 - 必填单字段条件优先用 `@Eq(require = true)`、`@Contains(require = true)` 等注解自身的 `require` 能力；`@PostConstruct` 更适合默认值、派生值和跨字段规则。
 - 查询 DTO 如果只是普通筛选条件，不需要为了“看起来完整”额外写空的 `preQuery()` 方法。
 
+### 5.10 分批创建
+
+`dao.batchCreate(rows, 500)` 按输入顺序每满 500 条提交一批，最后一批提交剩余记录。传入 1001 条时各批大小为 500、500、1。批次大小小于 1 时使用 512，超过 5120 时按 5120 处理。
+
+通过 Spring 代理调用 JPA 实现时，分批方法挂起外层事务，每批独立提交。后续批次失败不会撤销先前已提交的批次。需要整批原子性时使用 `dao.batchCreate(rows)`。JDBC 批处理大小仍由 Hibernate 配置决定。
+
 ## 6. 动态变量与上下文变量
 
 动态变量是 Simple DAO 里很重要的一类能力。它主要解决的是：**查询对象和结果对象分开解析时，结果对象无法直接访问查询对象上的字段**。
@@ -3991,7 +3997,7 @@ dao.updateTo(User.class, "u")
 - `@Contains` 和 `jsonContains` 可以对 JSON 数组使用通配路径。
 - `@Update`、`jsonSet`、`jsonReplace`、`jsonInsert`、`jsonRemove`、`jsonArrayAppend`、`jsonArrayInsert` 更新具体 JSON 路径时应使用明确路径，例如 `$[0].logText`。
 - `@Update(incrementMode = true)` 和 JSON 数组追加、插入方法不要使用 wildcard 路径。
-- 统计注解和增量更新不应随意使用通配 JSON Path，例如 `$[*]`，框架会拒绝部分不安全组合。
+- 统计注解、`@Update` 和链式 JSON 更新要求每条路径指向单个位置。例如 `$[0].name` 可用于更新，`$[*].name`、`$[0 to 2]`、`$.*`、`$.**.name` 和过滤路径会在构建语句时被拒绝。双引号内的键名按字面处理，例如 `$."a[*]"` 指向一个键。具体路径语法仍需 Hibernate 和目标数据库支持。
 
 可参考：
 
