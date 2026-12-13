@@ -1,5 +1,7 @@
 # Simple DAO
 
+**正在评审 6.0？** 从[6.0 用户手册草案](docs/simple-dao-6-guide.md)开始，按业务场景查看注解、输入和查询结果。6.0 新语法尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
+
 [![JitPack](https://www.jitpack.io/v/Levin-Li/simple-dao.svg)](https://www.jitpack.io/#Levin-Li/simple-dao)
 
 **Simple DAO 是一个面向 Java 业务系统的 DAO 增强框架：把查询、分页、排序、更新、删除、统计、多表关联和代码生成都收敛到“请求 DTO + 注解”里。**

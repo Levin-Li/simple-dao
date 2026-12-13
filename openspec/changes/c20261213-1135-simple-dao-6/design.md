@@ -10,6 +10,8 @@
 
 ## Decisions
 
+业务写法以[用户手册](../../../docs/simple-dao-6-guide.md)为准。交付前先对照[功能测试矩阵](test-plan.md)和[基准](benchmark.md)。下方展示输入与结果分离的变体。
+
 ### 1. 先确定业务写法
 
 下面是拟议的 6.0 API。查询对象提供输入参数，结果模型声明分组和指标。普通注解和附加条件沿用现有调用习惯。
@@ -65,7 +67,13 @@ List<OrderStats> rows = dao.findByQueryObj(OrderStats.class, req, extra);
 - `@When` 允许简单 `value` 数组默认 AND，或一个 and / or 根。组合只走 And → Or2 → And3 或 Or → And2 → Or3。各组支持 not，父组的逻辑同时作用于自身的 C 和所有子组。Java 禁止注解循环引用，故使用有限层级。编程式条件树无需层号。
 - 分组分页从同一快照派生计数，保留 WHERE、强制条件、GROUP BY、HAVING，去掉纯排序和分页。集合抓取保留现有 ID 分页、分批抓取、顺序及重复 ID 语义。每条派生语句单独分配参数。
 
-### 4. 交付与回退
+### 4. 逻辑与通用 CASE
+
+按[逻辑组规范](specs/logic-groups/spec.md)注册具名组，校验后将操作路由到目标组。去掉跨字段逻辑栈和 END。上下文按本次请求绑定，父组停用时不触发子组兜底或必需值校验。操作显式归组后只看其目标祖先链。
+
+fieldCases 和 paramCases 保留有序候选，取第一个启用的 Case。Case.Branch 的 when 和 then 为字符串表达式，按声明顺序匹配。普通 CASE 不引用结构化 When。字段依次解析域、路径、CASE、fieldExpr；参数依次解析来源、类型、CASE、paramExpr。每次引用 $$ 都沿用当前操作数，重复参数按最终渲染位置绑定。paramExpr 含 $$ 时是包装器，可包装 param 或 paramRef；无 $$ 时是独立来源，不能同时再指定另一来源。统计 when 或 whenExpr 包裹最终操作数后才聚合。
+
+### 5. 交付与回退
 
 首个里程碑用同一数据集执行旧 whenExpr、新结构化注解和编程式查询，对照结果、参数类型、查询次数与总数。按功能逐步迁移到现有入口，旧引擎保持可独立运行。每次迁移明确支持清单，未支持的组合在执行前报告。迁移期间按入口显式选择实现，禁止运行出错后自动改用旧引擎再执行写操作。
 
