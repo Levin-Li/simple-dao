@@ -2015,19 +2015,21 @@ public class JpaDaoImpl
             if (paramValue instanceof Map) {
                 //如果是Map，就设置命名参数
                 for (Map.Entry<Object, Parameter> entry : parameterMap.entrySet()) {
+                    if (!(entry.getKey() instanceof String key)) continue;
+                    Object value;
                     try {
-                        //没有属性会抛出异常, 就继续尝试下一个属性
-                        final Object keyParamValue = ObjectUtil.getIndexValue(paramValue, (String) entry.getKey(), true);
-
-                        Object convertedParamValue = unwrapValueHolder(keyParamValue);
-                        if (convertedParamValue instanceof JsonParam) {
-                            setJsonParam(query, entry.getKey(), (JsonParam<?>) convertedParamValue);
-                        } else {
-                            query.setParameter((String) entry.getKey(), tryAutoConvertParamValue(isNative, parameterMap, entry.getKey(), convertedParamValue));
+                        value = unwrapValueHolder(ObjectUtil.getIndexValue(paramValue, key, true));
+                    } catch (Exception missing) {
+                        continue;
+                    }
+                    if (value instanceof JsonParam<?> json) {
+                        setJsonParam(query, key, json);
+                    } else {
+                        try {
+                            query.setParameter(key, tryAutoConvertParamValue(isNative, parameterMap, key, value));
+                        } catch (Exception ignored) {
+                            // 保留普通上下文参数的兼容行为。
                         }
-
-                    } catch (Exception e) {
-
                     }
                 }
             } else {
@@ -2071,10 +2073,16 @@ public class JpaDaoImpl
     private void setJsonParam(Query query, Object paramKey, JsonParam<?> jsonParam) {
         try {
             setParameterValue(query, paramKey, toJsonTypedParameterValue(query, jsonParam));
-        } catch (Exception e) {
-            logger.warn("Bind JSON parameter [{}] as Hibernate JSON type failed, fallback to JSON string: {}",
-                    paramKey, ExceptionUtils.getRootCauseInfo(e));
-            setParameterValue(query, paramKey, JSON.toJSONString(jsonParam.get()));
+        } catch (RuntimeException original) {
+            // Hibernate 将 JSON 类型的 String 视作已编码文档，不能降级为普通 VARCHAR。
+            if (jsonParam.get() instanceof String) throw original;
+            try {
+                JsonParam<String> encoded = JsonParam.of(JSON.toJSONString(jsonParam.get()));
+                setParameterValue(query, paramKey, toJsonTypedParameterValue(query, encoded));
+            } catch (RuntimeException retry) {
+                if (retry != original) original.addSuppressed(retry);
+                throw original;
+            }
         }
     }
 

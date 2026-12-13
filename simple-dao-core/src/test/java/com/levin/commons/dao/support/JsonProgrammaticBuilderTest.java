@@ -146,13 +146,11 @@ class JsonProgrammaticBuilderTest {
                 .limit(0, 1)
                 .genFinalStatement();
 
-        assertTrue(statement.contains("u.logs = json_set(u.logs, '$[0].logText', :?)"), statement);
-        assertTrue(statement.contains("u.logs = json_replace(u.logs, '$[0].logText', :?)"), statement);
-        assertTrue(statement.contains("u.logs = json_insert(u.logs, '$[0].createdBy', :?)"), statement);
-        assertTrue(statement.contains("u.logs = json_remove(u.logs, '$[0].temp')"), statement);
-        assertTrue(statement.contains("u.logs = json_mergepatch(u.logs, :?)"), statement);
-        assertTrue(statement.contains("u.roleList = json_array_append(COALESCE(u.roleList , json_array()) , '$' , :?)"), statement);
-        assertTrue(statement.contains("u.roleList = json_array_insert(COALESCE(u.roleList , json_array()), '$[0]', :?)"), statement);
+        assertTrue(statement.contains("u.logs = json_mergepatch(json_remove(json_insert(json_replace(json_set(u.logs, "
+                + "'$[0].logText', :?), '$[0].logText', :?), '$[0].createdBy', :?), '$[0].temp'), :?)"), statement);
+        assertTrue(statement.contains("u.roleList = json_array_insert(COALESCE(json_array_append("
+                + "COALESCE(u.roleList , json_array()) , '$' , :?) , json_array()), '$[0]', :?)"), statement);
+        org.junit.jupiter.api.Assertions.assertEquals(statement, dao.genFinalStatement());
     }
 
     @Test

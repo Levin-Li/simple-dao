@@ -3899,7 +3899,9 @@ List<UserSummary> list = dao.selectFrom(User.class, "u")
 
 这类方法适合报表、统计、接口聚合返回等场景。如果表达式已经很复杂，直接用 `selectByStatement(...)` 会更清楚。
 
-JSON 子字段更新：
+#### JSON 多路径更新与空值
+
+同一条更新中，对同一列的 JSON 操作按调用顺序嵌套，整个文档只赋值一次。后续操作读取前一步的结果。不同列可以交错设置，框架按最终语句安排参数。数据库在一条 UPDATE 中完成修改，无需先查询文档。
 
 ```java
 dao.updateTo(User.class, "u")
@@ -3918,14 +3920,24 @@ dao.updateTo(User.class, "u")
 ```sql
 update User u
    set u.logs = json_set(u.logs, '$[0].logText', ?),
-       u.profile = json_replace(u.profile, '$.nickName', ?),
-       u.profile = json_insert(u.profile, '$.createdBy', ?),
-       u.profile = json_remove(u.profile, '$.temp'),
-       u.profile = json_mergepatch(u.profile, ?)
+       u.profile = json_mergepatch(
+           json_remove(
+               json_insert(json_replace(u.profile, '$.nickName', ?), '$.createdBy', ?),
+               '$.temp'), ?)
  where u.id = ?
 ```
 
-说明：
+普通 `@Update(value = "profile", jsonPath = "$.nickName")` 可与链式 JSON 操作组合。注解仍按自身的 `condition` 决定是否参与更新。涉及先后顺序时，优先使用连续的链式调用。同一列不要同时使用整列赋值、手写 SET 片段与局部更新。
+
+| 操作 | 结果 |
+|---|---|
+| `jsonSet("profile", "$.note", null)` | 在已有对象上写入 JSON null，保留键 |
+| `jsonRemove("profile", "$.note")` | 删除键，路径不再存在 |
+| `setNull("profile")` | 整列设为 SQL NULL |
+| `jsonSet("profile", "$.tags", List.of())` | 写入空数组 |
+| `jsonSet("profile", "$.settings", Map.of())` | 写入空对象 |
+
+以上局部操作以已有 JSON 文档为前提。SQL NULL 列和缺失的中间父路径不会由框架自动初始化。Hibernate 绑定复杂 JSON 参数失败时，框架会将对象序列化为文档并以 JSON 类型重试，仍失败则抛出绑定异常。以上行为已在 PostgreSQL 上验证，其他数据库的函数支持取决于 Hibernate 方言。
 
 - `jsonSet`：路径不存在时新增，路径存在时替换。
 - `jsonReplace`：只替换已存在路径，路径不存在时不新增。

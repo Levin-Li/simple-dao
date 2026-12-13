@@ -17,10 +17,13 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static org.springframework.util.StringUtils.hasText;
 
@@ -36,7 +39,8 @@ public class UpdateDaoImpl<T>
 
     final SimpleList<String> updateColumns = new SimpleList<>(true, new ArrayList(5), " , ");
 
-    final List updateParamValues = new ArrayList(7);
+    final List<List<Object>> updateParamValues = new ArrayList<>(7);
+    private final Map<String, Integer> jsonAssignments = new HashMap<>();
 
     static final String UPDATE_PACKAGE_NAME = Update.class.getPackage().getName();
 
@@ -150,7 +154,7 @@ public class UpdateDaoImpl<T>
         JsonPathSpec jsonPathSpec = requireMutationJsonPath(jsonPath, "jsonSet");
 
         String fieldExpr = aroundColumnPrefix(entityAttrName);
-        append(fieldExpr + " = " + JsonExprSupport.jsonSetExpr(fieldExpr, jsonPathSpec.getRawPath(), getParamPlaceholder()),
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonSetExpr(document, jsonPathSpec.getRawPath(), getParamPlaceholder()),
                 wrapJsonParam(paramValue));
 
         return this;
@@ -166,7 +170,7 @@ public class UpdateDaoImpl<T>
         JsonPathSpec jsonPathSpec = requireMutationJsonPath(jsonPath, "jsonReplace");
 
         String fieldExpr = aroundColumnPrefix(entityAttrName);
-        append(fieldExpr + " = " + JsonExprSupport.jsonReplaceExpr(fieldExpr, jsonPathSpec.getRawPath(), getParamPlaceholder()),
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonReplaceExpr(document, jsonPathSpec.getRawPath(), getParamPlaceholder()),
                 wrapJsonParam(paramValue));
 
         return this;
@@ -182,7 +186,7 @@ public class UpdateDaoImpl<T>
         JsonPathSpec jsonPathSpec = requireMutationJsonPath(jsonPath, "jsonInsert");
 
         String fieldExpr = aroundColumnPrefix(entityAttrName);
-        append(fieldExpr + " = " + JsonExprSupport.jsonInsertExpr(fieldExpr, jsonPathSpec.getRawPath(), getParamPlaceholder()),
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonInsertExpr(document, jsonPathSpec.getRawPath(), getParamPlaceholder()),
                 wrapJsonParam(paramValue));
 
         return this;
@@ -202,7 +206,7 @@ public class UpdateDaoImpl<T>
         }
 
         String fieldExpr = aroundColumnPrefix(entityAttrName);
-        append(fieldExpr + " = " + JsonExprSupport.jsonRemoveExpr(fieldExpr, rawPathList));
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonRemoveExpr(document, rawPathList));
 
         return this;
     }
@@ -215,7 +219,7 @@ public class UpdateDaoImpl<T>
         }
 
         String fieldExpr = aroundColumnPrefix(entityAttrName);
-        append(fieldExpr + " = " + JsonExprSupport.jsonMergepatchExpr(fieldExpr, getParamPlaceholder()),
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonMergepatchExpr(document, getParamPlaceholder()),
                 wrapJsonParam(patchValue));
 
         return this;
@@ -237,8 +241,8 @@ public class UpdateDaoImpl<T>
             return this;
         }
 
-        append(fieldExpr + " = " + JsonExprSupport.jsonArrayAppendExpr(
-                        "COALESCE(" + fieldExpr + " , " + JsonExprSupport.jsonArrayExpr() + ")",
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonArrayAppendExpr(
+                        "COALESCE(" + document + " , " + JsonExprSupport.jsonArrayExpr() + ")",
                         jsonPathSpec.getRawPath(),
                         String.join(", ", pList.stream().map(item -> getParamPlaceholder()).toList())),
                 pList.size() == 1 ? pList.get(0) : pList);
@@ -262,8 +266,8 @@ public class UpdateDaoImpl<T>
             return this;
         }
 
-        append(fieldExpr + " = " + JsonExprSupport.jsonArrayInsertExpr(
-                        "COALESCE(" + fieldExpr + " , " + JsonExprSupport.jsonArrayExpr() + ")",
+        appendJson(fieldExpr, document -> JsonExprSupport.jsonArrayInsertExpr(
+                        "COALESCE(" + document + " , " + JsonExprSupport.jsonArrayExpr() + ")",
                         jsonPathSpec.getRawPath(),
                         String.join(", ", pList.stream().map(item -> getParamPlaceholder()).toList())),
                 pList.size() == 1 ? pList.get(0) : pList);
@@ -310,6 +314,9 @@ public class UpdateDaoImpl<T>
     }
 
     private Object wrapJsonParam(Object paramValue) {
+        if (paramValue == null) {
+            return JsonParam.of("null");
+        }
 
         if (paramValue instanceof JsonParam) {
             return paramValue;
@@ -319,8 +326,7 @@ public class UpdateDaoImpl<T>
             return JsonParam.of(((PrimitiveValueWrapper<?>) paramValue).get());
         }
 
-        if (paramValue != null
-                && !(paramValue instanceof ValueHolder)
+        if (!(paramValue instanceof ValueHolder)
                 && !BeanUtils.isSimpleValueType(paramValue.getClass())) {
             return JsonParam.of(paramValue);
         }
@@ -328,9 +334,28 @@ public class UpdateDaoImpl<T>
         return paramValue;
     }
 
+    // 同列只占一个 SET 和参数槽。后续操作以上一步的结果为输入，参数也留在该列的位置。
+    private void appendJson(String field, UnaryOperator<String> mutation, Object... values) {
+        Integer index = jsonAssignments.get(field);
+        String prefix = field + " = ";
+        if (index == null) {
+            String expression = mutation.apply(field);
+            jsonAssignments.put(field, updateColumns.size());
+            updateColumns.add(prefix + expression);
+            List<Object> parameters = new ArrayList<>();
+            Collections.addAll(parameters, values);
+            updateParamValues.add(parameters);
+            return;
+        }
+        List<String> columns = updateColumns.getList();
+        String previous = columns.get(index).substring(prefix.length());
+        columns.set(index, prefix + mutation.apply(previous));
+        Collections.addAll(updateParamValues.get(index), values);
+    }
+
     private void append(String expr, Object... values) {
         if (updateColumns.add(expr)) {
-            updateParamValues.add(values);
+            updateParamValues.add(values == null ? Collections.singletonList(null) : java.util.Arrays.asList(values));
         }
     }
 
@@ -606,6 +631,13 @@ public class UpdateDaoImpl<T>
                         expr = genIncrementExpr(isNative(), updateOp.convertNullValueForIncrementMode(), name, varType.resolve(), updateOp.jsonPath(), expr, holder);
                     } else if (hasText(updateOp.jsonPath())) {
                         holder.value = wrapJsonParam(holder.value);
+                        String field = aroundColumnPrefix(name);
+                        String prefix = field + " = json_set(" + field + ",";
+                        if (expr.startsWith(prefix)) {
+                            String arguments = expr.substring(prefix.length());
+                            appendJson(field, document -> "json_set(" + document + "," + arguments, holder.value);
+                            return;
+                        }
                     }
                 }
 

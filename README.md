@@ -546,11 +546,15 @@ dao.selectFrom(User.class, "u")
 
 dao.updateTo(User.class, "u")
         .jsonSet("profile", "$.level", "VIP")
+        .jsonSet("profile", "$.enabled", true)
+        .jsonRemove("profile", "$.temporary")
         .jsonArrayAppend("roleList", "R_MANAGER")
         .eq("id", userId)
         .limit(0, 1)
         .update();
 ```
+
+同一列的多次 JSON 操作按调用顺序合成一次赋值，详见[多路径更新与空值](manual.md#json-多路径更新与空值)。
 
 复杂且不通用的 JSON 表达式仍建议使用 `selectByStatement`、`where` 或 `setByStatement` 明确表达。
 

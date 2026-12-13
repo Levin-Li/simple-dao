@@ -41,6 +41,8 @@ import com.levin.commons.dao.services.testrole.req.CreateTestRoleReq;
 import com.levin.commons.dao.services.testrole.req.QueryTestRoleReq;
 import com.levin.commons.dao.services.testrole.req.UpdateTestRoleReq;
 import com.levin.commons.dao.support.DefaultPagingData;
+import com.levin.commons.dao.support.JpaDaoImpl;
+import com.levin.commons.dao.support.JsonParam;
 import com.levin.commons.dao.support.PagingQueryHelper;
 import com.levin.commons.dao.support.PagingQueryReq;
 import com.levin.commons.dao.util.ExprUtils;
@@ -49,6 +51,7 @@ import com.levin.commons.plugin.PluginManager;
 import com.levin.commons.utils.MapUtils;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import jakarta.persistence.metamodel.EntityType;
 import lombok.Data;
 import lombok.SneakyThrows;
@@ -65,6 +68,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.UnsupportedEncodingException;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Proxy;
 import java.net.URLDecoder;
 import java.time.LocalDateTime;
 import java.time.temporal.Temporal;
@@ -309,6 +313,82 @@ class DaoJsonExamplesTest extends DaoExamplesTestSupport {
                 .update();
 
         assertActionLogElement(user.getId(), 0, 2, "插入数组对象", "插入元素应该是 JSON object，不应该是 string");
+    }
+
+    @Test
+    public void testJsonBindingRetryPreservesDocumentType() throws Exception {
+        Assumptions.assumeTrue(isPostgreSQL());
+        Query actual = entityManager.createNativeQuery("select jsonb_typeof(to_jsonb(:doc))");
+        Query failFirst = (Query) Proxy.newProxyInstance(Query.class.getClassLoader(), new Class<?>[]{Query.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("setParameter")
+                            && args[1] instanceof org.hibernate.query.TypedParameterValue<?> typed
+                            && typed.getValue() instanceof Map) {
+                        throw new IllegalArgumentException("模拟原对象类型绑定失败");
+                    }
+                    return method.invoke(actual, args);
+                });
+        var bind = JpaDaoImpl.class.getDeclaredMethod("setParams", boolean.class, int.class, Query.class, List.class);
+        bind.setAccessible(true);
+        bind.invoke(new JpaDaoImpl(), true, 1, failFirst, List.of(Map.of("doc", JsonParam.of(Map.of("n", 1)))));
+        org.junit.jupiter.api.Assertions.assertEquals("object", actual.getSingleResult());
+    }
+
+    static class ProfilePatch {
+        @Update(value = "profile", jsonPath = "$.score")
+        int score = 11;
+        @Update(value = "profile", jsonPath = "$.tags")
+        List<String> tags = List.of("a", "b");
+        @Update(value = "profile", jsonPath = "$.note", condition = "true")
+        String note;
+    }
+
+    @Test
+    public void testAtomicAnnotatedProfileUpdates() {
+        Assumptions.assumeTrue(isPostgreSQL());
+        PgJsonAppendUser user = dao.create(new PgJsonAppendUser()
+                .setName("mixed-" + System.nanoTime()).setProfile(new LinkedHashMap<>()));
+        dao.updateTo(PgJsonAppendUser.class, "u")
+                .jsonSet("profile", "$.score", 1)
+                .appendByQueryObj(new ProfilePatch())
+                .jsonSet("profile", "$.flag", false)
+                .eq("id", user.getId()).update();
+        entityManager.clear();
+        Object matches = entityManager.createNativeQuery("""
+                select profile = cast('{"score":11,"tags":["a","b"],"note":null,"flag":false}' as jsonb)
+                from pg_json_append_user where id = ?1
+                """).setParameter(1, user.getId()).getSingleResult();
+        org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE, matches);
+        dao.updateTo(PgJsonAppendUser.class).setNull("profile").eq("id", user.getId()).update();
+        entityManager.clear();
+        org.junit.jupiter.api.Assertions.assertNull(entityManager.find(PgJsonAppendUser.class, user.getId()).getProfile());
+    }
+
+    @Test
+    public void testAtomicProfileUpdates() {
+        Assumptions.assumeTrue(isPostgreSQL());
+        PgJsonAppendUser user = dao.create(new PgJsonAppendUser()
+                .setName("atomic-" + System.nanoTime())
+                .setProfile(new LinkedHashMap<>(Map.of("keep", 7, "obsolete", true))));
+        int changed = dao.updateTo(PgJsonAppendUser.class)
+                .jsonSet("profile", "$.score", 10)
+                .set("name", "edited")
+                .jsonSet(PgJsonAppendUser::getProfile, "$.active", true)
+                .jsonReplace("profile", "$.score", 20)
+                .jsonSet("profile", "$.empty", List.of())
+                .jsonSet("profile", "$.settings", Map.of())
+                .jsonSet("profile", "$.label", "123")
+                .jsonSet("profile", "$.nullable", null)
+                .jsonRemove("profile", "$.obsolete")
+                .eq("id", user.getId()).update();
+        org.junit.jupiter.api.Assertions.assertEquals(1, changed);
+        entityManager.clear();
+        Object matches = entityManager.createNativeQuery("""
+                select name = 'edited' and profile = cast('{"keep":7,"score":20,"active":true,
+                    "empty":[],"settings":{},"label":"123","nullable":null}' as jsonb)
+                from pg_json_append_user where id = ?1
+                """).setParameter(1, user.getId()).getSingleResult();
+        org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE, matches);
     }
 
     @Test
