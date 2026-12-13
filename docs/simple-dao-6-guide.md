@@ -11,6 +11,9 @@
 | 制作、销售分别匹配，防止组织和人员串组 | [组织和人员配对](#组织和人员配对) |
 | 一个输入既参加本地 OR，又独立参加另一个组 | [一个字段加入多个组](#一个字段加入多个组) |
 | Java 代码临时追加条件 | [嵌套对象与回调](#嵌套对象与回调) |
+| 现有请求不够用，想复用附加 DTO 或一段 Java 条件 | [扩展基础查询](#基础查询不够用时) |
+| 选择多种查询注解，检查列表查询效率 | [条件速查](#常见查询先选注解)和[查询优化](#查询慢时先检查什么) |
+| 新增记录、带条件修改和删除，失败一起回滚 | [声明式与编程式事务](#多次读写一起提交) |
 | 用同一个值比对旧数据并更新 JSON | [按条件更新](#按条件更新) |
 | 忽略大小写、分段显示或转换比较值 | [字段与参数表达式](#字段与参数表达式) |
 | 临时传入金额门槛，在结果对象上读取请求参数 | [本次查询传变量](#本次查询传变量) |
@@ -189,6 +192,147 @@ dao.query(Material.class)
 
 普通追加条件与已有条件默认相与。要把额外条件放进已有的 OR，可用 `group("search", g -> g.eq(Material::getId, 6L))` 追加到明确开放的 search 组。组定义缺失时会报错。权限策略由服务端管理。
 
+## 基础查询不够用时
+
+**U10 · 一个物料列表，三个页面共用。** 普通页面只搜关键词。制作页面再按组织和编号范围筛选。待办页面还要根据当前用户判断参与关系。沿用[示例数据](#示例数据)，结果集按 id 列举，租户范围由服务端提供。
+
+| 需求发生在哪儿 | 优先选什么 | 原因 |
+|---|---|---|
+| 每个页面都有的筛选 | 基础请求上的注解 | 看字段就知道如何查询 |
+| 只有一类页面需要，经常复用 | 再传一个注解条件对象 | 不改基础请求，不复制原有字段 |
+| 每次条件相同，只有值或开关不同 | `withCtxVar` 或 `@CtxVar` | 只提供值，保持条件结构稳定 |
+| 运行时才知道有几组条件、怎样组合 | Java 回调 | 可以循环、分支、复用一段条件 |
+| 现有操作符无法表达的数据库能力 | 封装带参数的 HQL 或 SQL 片段 | 将方言差异留在一个可测试的地方 |
+| 要让多次读写一起提交或回滚 | [事务](#多次读写一起提交) | 事务包围整个业务动作 |
+
+### 第一步，写基础请求
+
+```java
+@TargetOption(entityClass = Material.class, alias = "m")
+class MaterialSearch {
+    @OR
+    @Contains("name") @Contains("code")
+    String keyword;
+
+    @Eq Boolean enabled;
+}
+
+MaterialSearch base = new MaterialSearch();
+base.keyword = "blue";
+base.enabled = true;
+List<Material> rows = dao.findByQueryObj(Material.class, base);
+```
+
+命中集合为 1、2、4、6。上面只展示过滤，未显式指定排序的列表不保证返回顺序。只做普通查询，读到这里就可以开始用。
+
+### 第二步，传入附加条件对象
+
+```java
+class ProductionFilter {
+    @In("prodOrg") List<String> organizations;
+    @Gte("id") Long firstId;
+    @Lt("id") Long endExclusive;
+}
+
+ProductionFilter extra = new ProductionFilter();
+extra.organizations = List.of("A");
+extra.firstId = 2L;
+extra.endExclusive = 7L;
+
+List<Material> rows = dao.findByQueryObj(Material.class, base, extra);
+```
+
+条件相当于 `(名称或编码包含 blue) AND 启用 AND 制作组织属于 A AND id >= 2 AND id < 7`，只命中 6。去掉 extra 后仍能得到原来的四条。这里的组织是业务筛选，不能代替权限范围。
+
+- 复用现有生成服务时，保留 `service.query(base, paging, extra)` 和 `service.count(base, extra)` 这类入口。base 需是该服务声明的请求类型，附加对象走 queryObjs 参数。只接收列名的重载不接收条件对象。
+- 基础 DTO 不能修改时，把差异放进 extra。只有接口确实需要一个扁平请求类型时，才考虑继承基础请求。嵌套 DTO 则适合请求本来就有子对象的场景。
+- 主对象确定查询目标。附加对象可以增加条件，不得静默改写主实体、别名、结果类型或分页。两个对象同时约束同一属性时取交集，后面的条件不会覆盖前面的条件。
+
+### 第三步，按需追加 Java 条件
+
+页面传来多对“制作组织和人员”，必须逐对匹配。两对输入 (A,U)、(B,V) 表达为 `(prodOrg=A AND prodUser=U) OR (prodOrg=B AND prodUser=V)`。不能拆成两个独立 IN，那会把 (A,V) 也算进去。
+
+```java
+record Pair(String org, String user) {}
+
+Consumer<SelectDao<Material>> assignedTo(List<Pair> pairs) {
+    if (pairs == null || pairs.isEmpty()) {
+        throw new IllegalArgumentException("至少选择一个组织和人员组合");
+    }
+    List<Pair> selected = List.copyOf(pairs);
+    for (Pair pair : selected) {
+        if (pair.org() == null || pair.org().isBlank()
+                || pair.user() == null || pair.user().isBlank()) {
+            throw new IllegalArgumentException("组织和人员须成对填写");
+        }
+    }
+    return q -> q.or(any -> {
+        for (Pair pair : selected) {
+            any.and(both -> both.eq(Material::getProdOrg, pair.org())
+                                 .eq(Material::getProdUser, pair.user()));
+        }
+    });
+}
+```
+
+下面保留 4.x 的 Consumer 参数传递方式，作用域式 `or(...)` 和 `and(...)` 为 6.0 拟议语法。可复用的是条件定义，每次查询分别创建构建器。
+
+```java
+var pairs = List.of(new Pair("A", "U"), new Pair("B", "V"));
+Consumer<SelectDao<Material>> match = assignedTo(pairs);
+Consumer<SelectDao<Material>> order = q -> q.orderByAsc(Material::getId);
+var paging = new SimplePaging().setPageIndex(1).setPageSize(2).setRequireTotals(true);
+
+PagingData<Material> page = dao.findPagingDataByQueryObj(
+        Material.class, base, paging, match, order);
+```
+
+命中 1、2、4，第一页是 1、2，总数 3。第 6 行是 (A,V)，必须排除。再把上一步的 extra 放到 match 前面，结果为空。扩展不需要先查出列表再在 Java 中筛选。
+
+### 追加到根条件，还是加入已有 OR
+
+沿用[跨字段组合](#跨字段组合)的 TwoInputs，name 为 blue、code 为 blue-2、enabled 为 true。假设另有一条规则要匹配 id 为 6 的物料。
+
+| 调用 | 逻辑 | 命中 ID |
+|---|---|---|
+| 不扩展 | 启用 AND (名称匹配 OR 编码匹配) | 1、2、4 |
+| `.eq(Material::getId, 6L)` | 启用 AND (名称匹配 OR 编码匹配) AND id=6 | 空 |
+| `.group("search", g -> g.eq(Material::getId, 6L))` | 启用 AND (名称匹配 OR 编码匹配 OR id=6) | 1、2、4、6 |
+
+只有明确开放的业务组允许追加。查询对象上的局部 OR 只包住当前字段，外部不能靠紧邻字段或回调顺序加入它。找不到组、组不开放、查询对象与扩展的目标类型不一致时，在发出 SQL 前报告错误。
+
+### 常见查询先选注解
+
+| 想查什么 | 示例 | 注意事项 |
+|---|---|---|
+| 精确值和多选 | `@Eq String status`、`@In("status") List<String> states` | 同时提供时是交集 |
+| 起止日期任一可空 | `@Gte("createdAt") LocalDateTime start`、`@Lt("createdAt") LocalDateTime end` | 用下个周期零点作为右边界，避免漏掉小数秒 |
+| 包含和前缀 | `@Contains("name")`、`@StartsWith("code")` | 编码前缀能满足时优先选前缀，索引效果看执行计划 |
+| 未分配负责人 | `@IsNull(value = "ownerId", condition = "#_fieldVal == true") Boolean unassigned` | false 时不加条件 |
+| JSON 属性或数组成员 | `@Eq(value = "profile", jsonPath = "$.city")`、`@Eq(value = "tags", jsonPath = "$[*]")` | 数组成员精确匹配与文本包含不同 |
+| 多表同名字段 | `@Eq(value = "id", domain = "customer")` | 先声明关联与别名，domain 本身不会创建 JOIN |
+| 只取列表需要的列 | 结果 DTO 上的 `@Select("id")`、`@Select("name")` | 筛选放在请求上，结果 DTO 决定投影 |
+
+### 查询慢时先检查什么
+
+1. **是否真的要总数。** 只看下一页可以关闭 requireTotals，满页时 hasMore 只是估算。只要统计则关闭 requireResultList。需要准确判断满页末尾时保留总数。
+2. **是否取回了不显示的列或关联。** 列表只展示编号和名称就声明这两列。需要关联时明确抓取范围。集合抓取分页先查 ID，再加载当前页的关联，避免逐行查询。
+3. **条件是否在数据库分页前生效。** 先加基础请求、附加 DTO 和回调，再执行分页。列表与 COUNT 使用同一份过滤条件，分页只构建一次，回调不要发送消息、写库或调用终结方法。
+4. **排序是否稳定。** 业务排序列可能重复时追加主键。比较查询计划、实际 SQL 条数、返回行和耗时，再决定是否增加索引。大导出优先按稳定键分批读取。
+
+### 还有哪些查询值得简化
+
+下面是待评审的新增能力，方法名尚未确定。它们应当能直接复用上面的 base、extra 和 match。
+
+| 业务问题 | 建议入口 | 希望省掉的工作 |
+|---|---|---|
+| 是否存在匹配的物料 | `exists()` | 只取是否命中，不为判断存在加载实体或统计全部记录 |
+| 无限滚动是否还有下一页 | `slice(pageSize)` | 取至多一条额外记录判断下一页，返回前去掉它，免查总数 |
+| 时间相同的记录如何稳定翻页 | `seekAfter(cursor, pageSize)` | 用业务排序键和唯一主键定位下一页，避免深分页跳过大量记录 |
+| 为什么某个查询条件没生效 | `explain()` | 本地显示条件来源、所属组、跳过原因和参数类型，默认不显示值，不执行数据库查询 |
+
+优先评审 exists 和 slice。列表若因关联查询发生去重，slice 必须在与列表相同的分页单位上判断下一页。游标须匹配当前筛选、排序和数据范围，不能替代每次请求的授权校验。
+
 ## 按条件更新
 
 **U5 · 需求**  只把历史昵称匹配的记录更新到指定昵称。
@@ -309,7 +453,9 @@ BigDecimal qualifiedAmount;
 
 **U8 · 同一张订单报表，财务看 100 元以上的订单，运营看 500 元以上的订单。** 门槛只对本次调用有效。把它交给当前查询，DTO 就不必为每种报表增加字段。
 
-以下 `withVar`、`DaoVars`、`#_query` 和同名处理是 6.0 建议写法。4.4 已有 `setContext`、`@CtxVar` 和内置字段变量，详见[旧手册第六章](../manual.md#6-动态变量与上下文变量)。
+方法名中的 `Ctx` 是 Context（上下文）的缩写。`withCtxVar("showAmount", true)` 把开关放入本次 DAO 操作的上下文，注解通过 `#showAmount` 读取它。
+
+以下 `withCtxVar`、`DaoVars`、`#_query` 和同名处理是 6.0 建议写法。4.4 已有 `setContext`、`@CtxVar` 和内置字段变量，详见[旧手册第六章](../manual.md#6-动态变量与上下文变量)。
 
 ```java
 class ReportVars {
@@ -327,14 +473,14 @@ class OrderMetrics {
 }
 
 List<OrderMetrics> rows = dao.selectFrom(Order.class, "o")
-        .withVar(ReportVars.MIN, new BigDecimal("100"))
-        .withVar(ReportVars.SHOW, true)
+        .withCtxVar(ReportVars.MIN, new BigDecimal("100"))
+        .withCtxVar(ReportVars.SHOW, true)
         .find(OrderMetrics.class);
 ```
 
 同一范围内有三笔订单，金额分别为 80、120、600。门槛 100 时返回总数 3、金额 720。另建查询传 500 时返回总数 3、金额 600。开关为 false 时只查询总数，未选择的金额字段保持 null，毋须提供门槛。开关为 true 却没有门槛时，应提示 `OrderMetrics.largeAmount 缺少变量 minAmount`。
 
-多个值也可以一次传入。建议保留原有 `setContext` 作为批量入口，单个 `withVar` 只增补或替换一个键。先设置上下文，再追加请求、选择结果类型并执行。
+多个值也可以一次传入。建议保留原有 `setContext` 作为批量入口，单个 `withCtxVar` 只增补或替换一个键。先设置上下文，再追加请求、选择结果类型并执行。
 
 ```java
 dao.selectFrom(Order.class, "o")
@@ -371,7 +517,7 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
         .find(ReportRow.class);
 ```
 
-这里 `@Ignore` 让控制值不自动生成 WHERE。请求的 threshold 通过 `@CtxVar` 导出为 minAmount，结果对象直接用 `:minAmount`。需要临时改门槛时，在这次调用中加 `.withVar(ReportVars.MIN, new BigDecimal("500"))`，原请求仍为 100。若改用结构化条件，对应写法为 `@C(value = "amount", op = Op.Gte, paramRef = ReportVars.MIN)`。
+这里 `@Ignore` 让控制值不自动生成 WHERE。请求的 threshold 通过 `@CtxVar` 导出为 minAmount，结果对象直接用 `:minAmount`。需要临时改门槛时，在这次调用中加 `.withCtxVar(ReportVars.MIN, new BigDecimal("500"))`，原请求仍为 100。若改用结构化条件，对应写法为 `@C(value = "amount", op = Op.Gte, paramRef = ReportVars.MIN)`。
 
 ### 注入字段和导出变量
 
@@ -381,7 +527,7 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
 | 请求里的日期给多个结果指标使用 | `@Ignore @CtxVar LocalDateTime weekBegin;` | 请求字段或 getter → 本次 DAO 上下文 |
 | 只导出有值的关键词 | `@CtxVar(varName = "term", condition = "#isNotEmpty(#_fieldVal)")` | 当前字段 → 命名变量 term |
 | 根据两个开关计算一个开关 | `@CtxVar(varName = "showExtra", value = "#showName == true or #showCode == true")` | 计算结果 → 命名变量 showExtra |
-| 服务方法临时传入阈值 | `.withVar("minAmount", min)` | 调用方 → 本次 DAO 上下文，不写回 DTO |
+| 服务方法临时传入阈值 | `.withCtxVar("minAmount", min)` | 调用方 → 本次 DAO 上下文，不写回 DTO |
 
 单独写 `@InjectVar` 不会自动提供用户身份。应用需提供可信注入来源。操作必须依赖该值时，再声明必填和相应的数据范围策略。组织、用户、租户等可信值不能靠普通请求变量证明。
 
@@ -423,7 +569,7 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
 
 1. 框架保留名、内置函数和可信范围由框架管理。试图用普通参数改写这些值应报错。
 2. 普通业务变量先取本次显式传值，再取 `@CtxVar` 导出值，再取当前 DTO 同名属性，最后取线程与全局默认值。要准确读取原字段，明确写 `#_query.threshold` 或 `#_this.threshold`。普通 DTO 的隐式字段绑定仍取该字段，不因同名变量改变。
-3. 重复调用 withVar 使用最后一次显式值。两个不同来源的注解同名导出时报冲突，不能靠字段排列决定。旧版 `forceOverride` 的默认覆盖行为需在迁移时逐项检查。
+3. 对同一个键重复调用 `withCtxVar` 时，使用最后一次显式值。两个不同来源的注解同名导出时报冲突，不能靠字段排列决定。旧版 `forceOverride` 的默认覆盖行为需在迁移时逐项检查。
 4. 已显式提供 null 不继续回退。启用的必需比较值缺失或为 null 时报告变量名和使用位置。可选比较通过 condition 明确跳过，判断数据库空值用 IsNull。缺失的可选开关用 `#showAmount == true`，未提供时不启用。
 5. 本次操作的列表、COUNT、预检查和实际写入共用同一份已绑定值。子查询可读取外层显式传值，自己的变量不回写外层。新建构建器后不继承上次临时值。
 6. 旧版线程上下文适合请求级公共值，全局上下文只放稳定配置。保留[严格作用域](严格表达式求值作用域.md)，启用后排除线程、全局和 Bean 解析，保留显式传值、请求对象、允许的导出及内置函数。权限判断始终使用可信策略。
@@ -455,7 +601,7 @@ PagingData<Material> page = dao.selectFrom(Material.class, "m")
 
 使用 U1 的数据，第一页有 7 行，总数也是 7。第 7 号属于 T2，不在结果内。这里假设应用已配置强制租户策略。页大小只限制本次返回的行数，不决定用户可以看到哪些行。
 
-### 修改一条，必须命中
+### 必须恰好更新一条记录
 
 ```java
 @TargetOption(entityClass = Order.class)
@@ -493,7 +639,84 @@ int changed = dao.updateTo(Order.class)
 - **定位目标** 只计实际生效的业务条件。SET 字段、租户或组织强制范围、逻辑删除标记、恒真条件、分页限制都不能独自证明用户选定了目标。更新还需要至少一个有效赋值。
 - **核对数量** 以实际影响行数为准。即使预检查只有 100 条，写入时增加到 101 条，也要回滚整个事务。批量上限只能收紧服务端限制。
 - **保护范围** 列表、计数、预检查和写入都应用相同的可信范围。修改归属时还要检查新归属。组织权限组只在相应请求被解析时参与，不能替代独立强制策略。
-- **隔离临时值** `withVar`、`setContext`、`@CtxVar` 可以传筛选值，不能关闭安全模式、放宽行数上限或替换可信身份。普通业务接口不接受客户端传入的安全开关。旧版 `disableSafeMode()` 的维护脚本应单独审查，不能照搬为普通业务写法。
+- **隔离临时值** `withCtxVar`、`setContext`、`@CtxVar` 可以传筛选值，不能关闭安全模式、放宽行数上限或替换可信身份。普通业务接口不接受客户端传入的安全开关。旧版 `disableSafeMode()` 的维护脚本应单独审查，不能照搬为普通业务写法。
+
+## 多次读写一起提交
+
+**U11 · 确认订单并新增操作日志。** 基础请求负责按主键和原状态更新。服务方法追加版本校验、更新时间和版本递增。订单修改成功后新增一条日志，两次写入必须一起成功。
+
+查询回调回答“这次额外查什么、改什么”，事务回答“哪几次数据库操作需要一起提交”。只想加一个条件，用[附加请求或回调](#基础查询不够用时)即可。需要多次写入一起回滚时，在服务方法中划定事务。
+
+### 新增一条记录
+
+已有实体可以直接创建。示例假定 OrderLog 提供接收订单 ID、动作和时间的构造器。
+
+```java
+OrderLog saved = dao.create(new OrderLog(orderId, "CREATED", now));
+```
+
+多个页面都需要的创建校验放在创建请求或服务的公共逻辑中。操作人、租户等可信值由服务端提供。只为本次调用补充一项值时，在创建前设置实体或请求，不要把查询回调当作创建事件。
+
+### 声明式事务配合更新回调
+
+沿用[确认订单请求](#必须恰好更新一条记录)。假设 Order 有 lastUpdateTime 和业务版本字段 revision，调用时传入读取订单时看到的版本号。这里的 revision 由业务维护。
+
+```java
+@Transactional
+public OrderLog confirm(ConfirmOrder req, long expectedRevision) {
+    return confirmAndLog(req, expectedRevision);
+}
+
+private OrderLog confirmAndLog(ConfirmOrder req, long expectedRevision) {
+    LocalDateTime now = LocalDateTime.now();
+    Consumer<UpdateDao<Order>> extra = q -> q
+            .eq(Order::getRevision, expectedRevision)
+            .set(Order::getRevision, expectedRevision + 1)
+            .set(Order::getLastUpdateTime, now);
+
+    dao.uniqueUpdateByQueryObj(req, extra);
+    return dao.create(new OrderLog(req.id, "CONFIRMED", now));
+}
+```
+
+这里假设 req 由服务端构造，限定 PENDING → PAID。订单 42、版本 7 只在原状态和版本同时匹配时改为 PAID、版本 8。第二次用版本 7 提交应失败，不新增日志。日志写入抛出运行时异常时，订单也回滚。声明式入口应通过 Spring 代理调用。
+
+### 编程式事务复用相同的业务动作
+
+如果调用前还有参数校验、远程读取等工作，只想让最后两次数据库写入处于事务中，可以使用已有 Spring 的 `TransactionTemplate`。假设 transactionTemplate 使用与 DAO 相同的事务管理器。
+
+```java
+public OrderLog confirmInTransaction(ConfirmOrder req, long expectedRevision) {
+    validateConfirmation(req);
+    return transactionTemplate.execute(status ->
+            confirmAndLog(req, expectedRevision));
+}
+```
+
+两个入口任选其一。模板默认参与已有事务。若外层已经开启事务，模板前的校验也可能在该事务内。失败时让运行时异常继续抛出；如果业务必须捕获异常并正常返回，应在回调内调用 `status.setRollbackOnly()`，不要向调用者报告成功。
+
+**注意分批提交。** 需要全部回滚时使用参与当前事务的 `batchCreate(rows)`。带 commitBatchSize 的分批重载会挂起外层事务，已经独立提交的批次无法随外层撤销。数据库回滚也无法撤回已经发送的外部消息。
+
+### 删除时再加一个业务条件
+
+```java
+@TargetOption(entityClass = Order.class)
+class DeleteDraft {
+    @Eq(require = true) Long id;
+}
+
+Consumer<DeleteDao<Order>> draftsOnly = q -> q.eq(Order::getStatus, "DRAFT");
+boolean removed = dao.singleDeleteByQueryObj(req, draftsOnly);
+```
+
+这里 req 是已给 id 赋值的 DeleteDraft。目标为可见草稿时返回 true，状态已变时返回 false，缺少 id 时直接报错。附加的草稿条件不能替代必填主键。删除与日志需要原子性时，可像确认订单一样放进同一个事务，只在 removed 为 true 时记录删除日志。
+
+### 扩展超出已有注解时
+
+- **已有字段，只缺一个筛选值。** 优先给基础请求赋值。额外变量只有被注解或表达式引用时才会产生作用。
+- **已有操作，只缺一段组合。** 先试附加 DTO，然后把运行时分支封装为有业务名称的 Java 回调，供分页、计数和报表复用。只让它做当前操作允许的事情。
+- **已有表达式，缺一个数据库函数。** 优先使用 fieldExpr、paramExpr 或 whenExpr。需要手写片段时，如 `q.where("o.amount >= :?", minAmount)`，把别名和适用数据库写在扩展说明中，值作为参数传入。
+- **多个项目反复需要同一新操作。** 再考虑独立扩展。先写注解用法、等价 Lambda、支持的目标类型、空值规则和不支持时的错误。扩展必须保留参数绑定和强制范围。插件注册方式另行评审，业务方不需要继承整个 DAO 实现。
 
 ## 规则速查
 
