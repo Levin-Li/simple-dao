@@ -22,7 +22,12 @@ import lombok.SneakyThrows;
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.expression.BeanFactoryResolver;
 import org.springframework.core.ResolvableType;
+import org.springframework.expression.Expression;
+import org.springframework.expression.spel.SpelCompilerMode;
+import org.springframework.expression.spel.SpelParserConfiguration;
+import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.lang.Nullable;
+import org.springframework.util.ConcurrentLruCache;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.util.StringUtils;
@@ -79,10 +84,12 @@ public abstract class ExprUtils {
      */
     private static final Map<String, List<String>> refCache = new ConcurrentHashMap<>();
 
-    /**
-     * 线程安全的解析器
-     */
-//    private static final SpelExpressionParser spelExpressionParser = new SpelExpressionParser();
+    // 仅复用解析结果，变量、根对象、函数及 BeanResolver 仍由每次求值的上下文提供。
+    // 同一文本可能对应不同 DTO 类型，避免编译器按首次调用的类型固定访问路径。
+    private static final SpelExpressionParser SPEL_PARSER =
+            new SpelExpressionParser(new SpelParserConfiguration(SpelCompilerMode.OFF, null));
+    private static final ConcurrentLruCache<String, Expression> SPEL_EXPRESSIONS =
+            new ConcurrentLruCache<>(512, SPEL_PARSER::parseExpression);
 
     /**
      * 核心方法 生成语句，并返回参数
@@ -965,14 +972,13 @@ public abstract class ExprUtils {
                     : Arrays.asList(DaoContext.getGlobalContext(), DaoContext.getThreadContext());
         }
 
-        //类型转换
-        final Object temp = contexts;
-
-        return ExpressionUtils.evalSpEL(rootObject, expression, ctx -> {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> variables = (List<Map<String, Object>>) (List<?>) contexts;
+        return ExpressionUtils.evalSpEL(rootObject, null, SPEL_EXPRESSIONS.get(expression), variables, ctx -> {
             if (!ExpressionUtils.isRestrictedExpressionScope() && SpringContextHolder.getBeanFactory() != null) {
                 ctx.setBeanResolver(new BeanFactoryResolver(SpringContextHolder.getBeanFactory()));
             }
-        }, (List<Map<String, Object>>) temp);
+        });
 
     }
 

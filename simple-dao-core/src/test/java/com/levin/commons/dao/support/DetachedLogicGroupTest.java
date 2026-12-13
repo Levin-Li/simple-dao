@@ -12,11 +12,43 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class DetachedLogicGroupTest {
     static class Record { String orgId; String userId; String state; String name; }
+
+    @DaoLogicGroup(name = "visible", logicOp = DaoLogicGroup.LogicOp.OR, minConditions = 1, unless = "1=2")
+    static class DynamicScope {
+        @Eq(value = "orgId", domain = "#!spel: #tableAlias", condition = "#enabled", group = "visible")
+        String orgId;
+        @Eq(value = "name") String name;
+        @Ignore boolean enabled;
+    }
+
+    @Test
+    void concurrentQueriesKeepTheirOwnAliasesGroupsAndParameters() {
+        IntStream.range(0, 128).parallel().forEach(i -> {
+            DynamicScope request = new DynamicScope();
+            request.enabled = i % 3 != 0;
+            request.orgId = "org-" + i;
+            request.name = i % 2 == 0 ? "name-" + i : null;
+            String alias = "scope" + i;
+            SelectDaoImpl<Record> query = select();
+            query.setContext(Map.of("tableAlias", alias));
+            query.appendByQueryObj(request);
+            String sql = query.genFinalStatement();
+            assertEquals(request.enabled, sql.contains(alias + ".orgId"), sql);
+            assertEquals(!request.enabled, sql.contains("1=2"), sql);
+            assertEquals(request.name != null, sql.contains("r.name"), sql);
+            var expected = new java.util.ArrayList<String>();
+            if (request.enabled) expected.add(request.orgId);
+            if (request.name != null) expected.add(request.name);
+            assertEquals(expected, strings(query), sql);
+        });
+    }
 
     @DaoLogicGroup(name = "first", logicOp = DaoLogicGroup.LogicOp.OR, minConditions = 1, unless = "1=2")
     @DaoLogicGroup(name = "second", logicOp = DaoLogicGroup.LogicOp.AND, minConditions = 1, unless = "1=3")

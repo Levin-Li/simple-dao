@@ -25,6 +25,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExprUtilsTest {
 
     @Test
+    void sameExpressionReadsCurrentRootTypeAndVariables() {
+        record Code(String value) {}
+        record NumberCode(int value) {}
+        String expression = "#prefix + #root.value()";
+        for (int i = 0; i < 256; i++) {
+            Object root = i % 2 == 0 ? new Code("A") : new NumberCode(9);
+            String prefix = i + "-";
+            assertEquals(prefix + (i % 2 == 0 ? "A" : "9"),
+                    ExprUtils.evalSpEL(root, expression, java.util.List.of(Map.of("prefix", prefix))));
+        }
+    }
+
+    @Test
     void restrictedScopeIgnoresAmbientDaoContextsAndProtectsFunctions() {
         String key = "strict_scope_test_secret";
         Map<String, Object> global = com.levin.commons.dao.DaoContext.globalContext.getAll(false);

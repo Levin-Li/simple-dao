@@ -37,6 +37,7 @@ import org.springframework.core.ResolvableType;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.lang.Nullable;
+import org.springframework.util.ConcurrentLruCache;
 import org.springframework.util.ConcurrentReferenceHashMap;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.util.StringUtils;
@@ -3014,6 +3015,23 @@ public abstract class ConditionBuilderImpl<T extends ConditionBuilder<T, DOMAIN>
     }
 
 
+    // 仅缓存静态注解属性。相同操作的不同字段、分组和表达式按完整注解区分。
+    private static final ConcurrentLruCache<Annotation, C> CONDITION_ANNOTATIONS =
+            new ConcurrentLruCache<>(1024, ConditionBuilderImpl::synthesizeCondition);
+
+    private static C synthesizeCondition(Annotation annotation) {
+        Map<String, Object> attributes = AnnotationUtils.getAnnotationAttributes(annotation);
+        if (!attributes.containsKey(E_C.op)) {
+            attributes.put(E_C.op, Op.valueOf(annotation.annotationType().getSimpleName()));
+        }
+        attributes.putIfAbsent(E_C.having, false);
+        attributes.putIfAbsent(E_C.not, false);
+        if (attributes.get(E_C.op) == null) {
+            throw new StatementBuildException(annotation + " not define Op");
+        }
+        return AnnotationUtils.synthesizeAnnotation(attributes, C.class, null);
+    }
+
     /**
      * 关键方法，根据注解生成SQL语句
      *
@@ -3027,36 +3045,7 @@ public abstract class ConditionBuilderImpl<T extends ConditionBuilder<T, DOMAIN>
 
         Assert.notNull(opAnnotation, "opAnnotation is null");
 
-        C c = null;
-
-        if (opAnnotation instanceof C) {
-            c = (C) opAnnotation;
-        }
-
-        if (c == null) {
-
-            //把其它注解转换为 C 注解
-
-            Map<String, Object> attributes = AnnotationUtils.getAnnotationAttributes(opAnnotation);
-
-            if (!attributes.containsKey(E_C.op)) {
-                attributes.put(E_C.op, Op.valueOf(opAnnotation.annotationType().getSimpleName()));
-            }
-
-            if (!attributes.containsKey(E_C.having)) {
-                attributes.put(E_C.having, false);
-            }
-
-            if (!attributes.containsKey(E_C.not)) {
-                attributes.put(E_C.not, false);
-            }
-
-            if (attributes.get(E_C.op) == null) {
-                throw new StatementBuildException(opAnnotation + " not define Op");
-            }
-
-            c = AnnotationUtils.synthesizeAnnotation(attributes, C.class, null);
-        }
+        C c = opAnnotation instanceof C condition ? condition : CONDITION_ANNOTATIONS.get(opAnnotation);
 
         List<Map<String, ?>> fieldCtxs = this.buildContextValues(holder.root, holder.value, name);
 
@@ -3440,7 +3429,8 @@ public abstract class ConditionBuilderImpl<T extends ConditionBuilder<T, DOMAIN>
      * @return
      */
     protected boolean evalTrueExpr(final Object root, Object value, String name, String expr) {
-        return evalTrueExpr(root, value, name, expr, buildContextValues(root, value, name));
+        // 内置空值判断不需要复制请求字段，其他表达式由 evalExpr 按需创建上下文。
+        return evalTrueExpr(root, value, name, expr, null);
     }
 
 
