@@ -120,6 +120,30 @@ class CollectionFetchPaginationTest {
     }
 
     @Test
+    void exactLastPageUsesTotalsAndRebindsTheSameQueryShape() {
+        String jpql = "select g from jpa_dao_test_Group g left join fetch g.children "
+                + "where g.category = :? and g.score >= :? order by case when g.name = :? then 0 else 1 end, g.score";
+        assertEquals(3L, dao.countQueryResult(false, jpql, "visible", 10, "last"));
+        assertEquals(List.of(last.getId(), first.getId()),
+                ids(dao.find(false, Group.class, 0, 2, jpql, "visible", 10, "last")));
+        assertEquals(1L, dao.countQueryResult(false, jpql, "hidden", 10, "foreign"));
+        assertEquals("foreign", dao.find(false, Group.class, 0, 2, jpql, "hidden", 10, "foreign").get(0).getName());
+
+        SqlRecorder.statements.clear();
+        SelectDao<Group> query = dao.selectFrom(Group.class, "g").eq("g.category", "visible")
+                .joinFetch(true, Fetch.JoinType.Left, "g.children").orderByDesc("g.score");
+        SimplePaging paging = new SimplePaging().setRequireTotals(true).setPageSize(1).setPageIndex(3);
+        PagingData<Group> page = query.findPaging(Group.class, paging);
+        assertEquals(3L, page.getTotals());
+        assertEquals(List.of(first.<Long>getId()), ids(page.getItems()));
+        assertFalse(page.hasMore());
+        assertEquals(3, SqlRecorder.statements.size());
+        SqlRecorder.statements.clear();
+        assertTrue(query.findPaging(Group.class, paging.setRequireTotals(false)).hasMore());
+        assertEquals(2, SqlRecorder.statements.size());
+    }
+
+    @Test
     void emptyIdPageMustNotExecuteFetchQuery() {
         List<Group> rows = dao.find(false, Group.class, 20, 2,
                 "select g from jpa_dao_test_Group g left join fetch g.children where g.category = :scope order by g.score",

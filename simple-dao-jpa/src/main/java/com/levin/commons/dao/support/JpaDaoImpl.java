@@ -703,35 +703,27 @@ public class JpaDaoImpl
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<Object> batchCreate(List<Object> entityOrDtoList, int commitBatchSize) {
 
-        if (commitBatchSize < 1) {
-            commitBatchSize = 512;
-        } else if (commitBatchSize > 512 * 10) {
-            commitBatchSize = 5120;
+        if (entityOrDtoList.isEmpty()) {
+            return entityOrDtoList;
+        }
+        int size = commitBatchSize < 1 ? 512 : Math.min(commitBatchSize, 5120);
+        JpaDao target = getDao();
+        if (entityOrDtoList.size() <= size) {
+            target.batchCreate(entityOrDtoList);
+            return entityOrDtoList;
         }
 
-        if (entityOrDtoList.size() < commitBatchSize) {
-            getDao().batchCreate(entityOrDtoList);
-        } else {
-
-            final List<Object> tempList = new ArrayList<>(commitBatchSize);
-
-            for (Object data : entityOrDtoList) {
-
-                tempList.add(data);
-                //如果批次满
-                if (tempList.size() == commitBatchSize) {
-                    getDao().batchCreate(tempList);
-                    tempList.clear();
-                }
+        List<Object> batch = new ArrayList<>(size);
+        for (Object data : entityOrDtoList) {
+            batch.add(data);
+            if (batch.size() == size) {
+                target.batchCreate(batch);
+                batch.clear();
             }
-
-            if (!tempList.isEmpty()) {
-                getDao().batchCreate(tempList);
-                tempList.clear();
-            }
-
         }
-
+        if (!batch.isEmpty()) {
+            target.batchCreate(batch);
+        }
         return entityOrDtoList;
     }
 
@@ -1540,32 +1532,13 @@ public class JpaDaoImpl
         }
 
 
-        Query query = null;
-
-        //@todo hibernate 5.2.17 对结果类的映射，不支持自定义的类型
-        // setResultTransformer 实际使用时无法获取到字段名，也许是 hibernate bug
-        // query.unwrap(SQLQuery.class).setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
-
-
-        SessionFactoryImplementor sf = getEntityManagerFactory().unwrap(SessionFactoryImplementor.class);
-
-
+        Query query;
         if (isNative) {
             query = (resultClass == null) ? em.createNativeQuery(statement) : em.createNativeQuery(statement, resultClass);
         } else {
             query = (resultClass == null) ? em.createQuery(statement) : em.createQuery(statement, resultClass);
         }
 
-
-        //       org.hibernate.query.Query hibernateQuery = query.unwrap(org.hibernate.query.Query.class);
-
-//        hibernateQuery.setFlushMode(FlushModeType.AUTO);
-
-        //hibernateQuery.setHibernateFlushMode(null);
-
-//        query.setHint("jakarta.persistence.cache.storeMode", CacheStoreMode.REFRESH);
-//        query.setHint("jakarta.persistence.cache.retrieveMode", CacheRetrieveMode.BYPASS);
-//        query.setHint("org.hibernate.cacheMode", "REFRESH");
 
         setParams(isNative, getParamStartIndex(isNative), query, paramValueList);
 
@@ -1646,12 +1619,13 @@ public class JpaDaoImpl
         List<?> uniqueIds = new ArrayList<>(new LinkedHashSet<>(ids));
         Map<Object, T> entities = new HashMap<>();
         // 分批装载本页 ID，防止数据库 IN 参数数量限制；第二阶段始终没有结果条数限制。
+        Query fetchQuery = em.createQuery(plan.fetchStatement(idsParameter), plan.rootType);
+        bindDerivedParameters(fetchQuery, parameterValues);
+        PersistenceUnitUtil identifiers = em.getEntityManagerFactory().getPersistenceUnitUtil();
         for (int offset = 0; offset < uniqueIds.size(); offset += 500) {
-            Query fetchQuery = em.createQuery(plan.fetchStatement(idsParameter), plan.rootType);
-            bindDerivedParameters(fetchQuery, parameterValues);
             fetchQuery.setParameter(idsParameter, uniqueIds.subList(offset, Math.min(offset + 500, uniqueIds.size())));
             for (Object entity : fetchQuery.getResultList()) {
-                entities.put(em.getEntityManagerFactory().getPersistenceUnitUtil().getIdentifier(entity), (T) entity);
+                entities.put(identifiers.getIdentifier(entity), (T) entity);
             }
         }
         List<T> result = new ArrayList<>(ids.size());
@@ -1669,22 +1643,8 @@ public class JpaDaoImpl
     }
 
     private void bindDerivedParameters(Query derived, List sourceValues) {
-        // 复用原参数绑定器，保留 ValueHolder、JSON 类型包装及原自动转换语义。
-        List maps = (List) sourceValues.stream().filter(value -> value instanceof Map).collect(Collectors.toList());
-        setParams(false, getParamStartIndex(false), derived, maps);
-        int position = getParamStartIndex(false);
-        for (Object value : sourceValues) {
-            if (value instanceof Map) {
-                continue;
-            }
-            final int currentPosition = position++;
-            boolean present = derived.getParameters().stream().anyMatch(parameter ->
-                    Objects.equals(parameter.getPosition(), currentPosition)
-                            || Integer.toString(currentPosition).equals(parameter.getName()));
-            if (present) {
-                setParams(false, currentPosition, derived, Collections.singletonList(value));
-            }
-        }
+        // 派生语句可能移除了排序或过滤参数，仍沿用原语句的位置编号。
+        setParams(false, getParamStartIndex(false), derived, sourceValues, true);
     }
 
     @Override
@@ -2001,8 +1961,11 @@ public class JpaDaoImpl
 
     private int setParams(boolean isNative, int pIndex, Query query, List paramValueList) {
 
-        Map<Object, Parameter> parameterMap = new LinkedHashMap<>();
+        return setParams(isNative, pIndex, query, paramValueList, false);
+    }
 
+    private int setParams(boolean isNative, int pIndex, Query query, List paramValueList, boolean derived) {
+        Map<Object, Parameter> parameterMap = new LinkedHashMap<>();
         Set<Parameter<?>> parameters = query.getParameters();
 
         for (Parameter<?> p : parameters) {
@@ -2033,6 +1996,11 @@ public class JpaDaoImpl
                     }
                 }
             } else {
+
+                if (derived && !parameterMap.containsKey(pIndex) && !parameterMap.containsKey(Integer.toString(pIndex))) {
+                    pIndex++;
+                    continue;
+                }
 
                 if (paramValue instanceof ValueHolder) {
                     paramValue = ((ValueHolder) paramValue).get();

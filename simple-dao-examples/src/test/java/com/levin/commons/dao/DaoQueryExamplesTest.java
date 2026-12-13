@@ -76,6 +76,18 @@ import java.util.stream.Stream;
  * DAO 查询、统计和关联能力的端到端示例。
  */
 class DaoQueryExamplesTest extends DaoExamplesTestSupport {
+
+    @Test
+    void nativeCountBindsWhereGroupAndHavingInStatementOrder() {
+        Group group = dao.selectFrom(Group.class).findOne();
+        Long id = group.getId();
+        long count = dao.selectFrom("jpa_dao_test_Group", "g")
+                .where("g.id = :?", id)
+                .groupByStatement("case when g.id = :? then 1 else 0 end", id)
+                .having("count(*) >= :?", 1L)
+                .count();
+        org.junit.jupiter.api.Assertions.assertEquals(1L, count);
+    }
     @Test
     @Transactional
     void shouldInspectLazyCollectionAndEntityReferenceWithoutInitializingThem() {

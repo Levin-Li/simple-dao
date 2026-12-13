@@ -706,7 +706,7 @@ List<UserListItem> all = dao.findByQueryObj(UserListItem.class, req);
 - `pageIndex`：当前页码。
 - `pageSize`：分页大小。
 - `items`：当前页结果列表。
-- `hasMore()`：根据 `items.size()` 和 `pageSize` 判断是否可能还有下一页。
+- `hasMore()` 在有结果、有效页码和已知总数时按 `pageIndex × pageSize < totals` 判断。例如每页 10 条、共 20 条，第 2 页返回 `false`。未查询总数时，满页表示可能还有下一页。空列表、仅查总数或非正页大小均返回 `false`。调用此方法不会额外执行 SQL。
 
 常见用法：
 
@@ -1056,6 +1056,8 @@ public void checkParams() {
 ### 5.10 分批创建
 
 `dao.batchCreate(rows, 500)` 按输入顺序每满 500 条提交一批，最后一批提交剩余记录。传入 1001 条时各批大小为 500、500、1。批次大小小于 1 时使用 512，超过 5120 时按 5120 处理。
+
+空列表直接返回，不启动批次。输入不超过一批时直接交给单批创建方法处理。
 
 通过 Spring 代理调用 JPA 实现时，分批方法挂起外层事务，每批独立提交。后续批次失败不会撤销先前已提交的批次。需要整批原子性时使用 `dao.batchCreate(rows)`。JDBC 批处理大小仍由 Hibernate 配置决定。
 
@@ -2010,6 +2012,8 @@ List<UserInfo> infos = simpleDao.selectFrom(User.class)
 
 #### 集合抓取与分页
 
+相同 HQL 的 ID 页和 COUNT 查询复用不可变的语句解析片段，缓存上限为 256 条。实体映射和参数每次按当前查询重新解析、绑定。同一页分批抓取时只替换本批 ID，不跨请求复用 JPA Query。
+
 在最终 JPA 查询执行层，带 `start/count` 限制的根实体查询如果包含集合 `JOIN FETCH`，自动分两阶段执行。Hibernate 自身判断集合关联并解析原 JPQL，第一阶段按原过滤和排序在数据库查询本页 ID；第二阶段只按本页 ID 抓取完整实体及请求的关联，不分页，再恢复 ID 页顺序。`findPaging` 请求总数时使用对应的 `COUNT(ID)`；空 ID 页不执行关联抓取。较大的 ID 页按每批 500 个 ID 装载。
 
 纯粹用于装载的 LEFT 集合 fetch 不参与 ID 页。普通 JOIN、INNER fetch，以及被过滤或排序引用的抓取别名在 ID 查询中保留普通 JOIN 语义，不自动加 DISTINCT，因此这些连接造成的重复 ID 也按原顺序保留。仅抓取单值关联或没有 fetch 的查询继续使用原执行路径。
@@ -2679,6 +2683,8 @@ where u.name like ?
 说明：没有 `@GroupBy` 时，这是一个汇总行；加上 `@GroupBy` 后，就会变成按维度分组的多行统计。
 
 ### 12.4 分组 + Having + 排序
+
+原生 SQL 分组查询调用 `count()` 时，DAO 对分组结果计数。若通过 `groupByStatement(...)` 传入参数，参数按 WHERE、强制条件、GROUP BY、HAVING 的顺序绑定。仅用于排序的参数不参与计数。
 
 需求：按状态统计人数和平均分，只返回人数大于 10 且平均分大于 80 的状态，并按平均分倒序。
 

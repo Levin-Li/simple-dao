@@ -61,7 +61,13 @@ public class DefaultPagingData<T> implements PagingData<T>, Serializable {
      * @return
      */
     public boolean isHasMore() {
-        return (pageSize != null && items != null && items.size() >= pageSize);
+        if (items == null || items.isEmpty() || pageSize == null || pageSize <= 0) {
+            return false;
+        }
+        if (totals != null && totals >= 0 && pageIndex != null && pageIndex >= 1) {
+            return (long) pageIndex * pageSize < totals;
+        }
+        return items.size() >= pageSize;
     }
 
     @Override

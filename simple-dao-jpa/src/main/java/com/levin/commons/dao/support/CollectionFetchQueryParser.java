@@ -4,6 +4,7 @@ import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.hibernate.grammars.hql.HqlParser;
 import org.hibernate.query.hql.internal.HqlParseTreeBuilder;
+import org.springframework.util.ConcurrentLruCache;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,10 +13,18 @@ import java.util.Set;
 
 /** 使用 Hibernate HQL 语法树定位原文片段，避免自行解析 JPQL。 */
 final class CollectionFetchQueryParser {
+    // 只保留不可变的语句片段，不跨持久化单元缓存实体元模型、Query 或参数。
+    private static final ConcurrentLruCache<String, CollectionFetchQueryPlan.Parts> PARTS =
+            new ConcurrentLruCache<>(256, CollectionFetchQueryParser::parseStatement);
+
     private CollectionFetchQueryParser() {
     }
 
     static CollectionFetchQueryPlan.Parts parse(String statement) {
+        return PARTS.get(statement);
+    }
+
+    private static CollectionFetchQueryPlan.Parts parseStatement(String statement) {
         HqlParser parser = HqlParseTreeBuilder.INSTANCE.buildHqlParser(statement,
                 HqlParseTreeBuilder.INSTANCE.buildHqlLexer(statement));
         HqlParser.StatementContext parsed = parser.statement();

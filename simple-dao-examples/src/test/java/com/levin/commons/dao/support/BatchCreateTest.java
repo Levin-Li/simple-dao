@@ -28,6 +28,8 @@ class BatchCreateTest {
             @Override public JpaDao getDao() { return target; }
         };
         for (MiniDao dao : List.of(target, jpa)) {
+            verify(dao, batches, 0, 3, List.of());
+            verify(dao, batches, 3, 3, List.of(3));
             verify(dao, batches, 6, 3, List.of(3, 3));
             verify(dao, batches, 7, 3, List.of(3, 3, 1));
             verify(dao, batches, 2, 3, List.of(2));

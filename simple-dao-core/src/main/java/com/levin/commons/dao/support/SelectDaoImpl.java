@@ -1275,7 +1275,7 @@ public class SelectDaoImpl<T>
 
         if (isNative()) {
             return count("Select Count(*) From (" + genQL(true) + ") AS cnt_tmp"
-                    , getDaoContextValues(), getWhereParamValues(), getMandatoryParamValues(), havingParamValues, getLastStatementParamValues());
+                    , getDaoContextValues(), getWhereParamValues(), getMandatoryParamValues(), groupByParamValues, havingParamValues, getLastStatementParamValues());
         }
 
         if (hasStatColumns()) {

@@ -264,35 +264,26 @@ public interface MiniDao extends DeepCopier {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     default List<Object> batchCreate(List<Object> entityOrDtoList, int commitBatchSize) {
 
-        if (commitBatchSize < 1) {
-            commitBatchSize = 512;
-        } else if (commitBatchSize > 512 * 10) {
-            commitBatchSize = 5120;
+        if (entityOrDtoList.isEmpty()) {
+            return entityOrDtoList;
         }
-
-        if (entityOrDtoList.size() < commitBatchSize) {
+        int size = commitBatchSize < 1 ? 512 : Math.min(commitBatchSize, 5120);
+        if (entityOrDtoList.size() <= size) {
             batchCreate(entityOrDtoList);
-        } else {
-
-            final List<Object> tempList = new ArrayList<>(commitBatchSize);
-
-            for (Object data : entityOrDtoList) {
-
-                tempList.add(data);
-                //如果批次满
-                if (tempList.size() == commitBatchSize) {
-                    batchCreate(tempList);
-                    tempList.clear();
-                }
-            }
-
-            if (!tempList.isEmpty()) {
-                batchCreate(tempList);
-                tempList.clear();
-            }
-
+            return entityOrDtoList;
         }
 
+        List<Object> batch = new ArrayList<>(size);
+        for (Object data : entityOrDtoList) {
+            batch.add(data);
+            if (batch.size() == size) {
+                batchCreate(batch);
+                batch.clear();
+            }
+        }
+        if (!batch.isEmpty()) {
+            batchCreate(batch);
+        }
         return entityOrDtoList;
     }
 
