@@ -9,6 +9,11 @@ import com.levin.commons.dao.annotation.Where;
 import com.levin.commons.dao.annotation.order.OrderBy;
 import com.levin.commons.dao.annotation.select.Select;
 import com.levin.commons.dao.annotation.stat.Count;
+import com.levin.commons.dao.annotation.stat.Avg;
+import com.levin.commons.dao.annotation.stat.GroupBy;
+import com.levin.commons.dao.annotation.stat.Max;
+import com.levin.commons.dao.annotation.stat.Min;
+import com.levin.commons.dao.annotation.stat.Sum;
 import com.levin.commons.dao.annotation.update.Update;
 import com.levin.commons.dao.domain.*;
 import com.levin.commons.dao.domain.support.AbstractBaseEntityObject;
@@ -76,6 +81,45 @@ import java.util.stream.Stream;
  * DAO 查询、统计和关联能力的端到端示例。
  */
 class DaoQueryExamplesTest extends DaoExamplesTestSupport {
+
+    @Data
+    static class ScoreSummary {
+        @com.levin.commons.dao.annotation.Ignore
+        Integer minScore = 10;
+
+        @GroupBy String category;
+        @Count Long total;
+        @Count(whenExpr = "g.score >= :minScore") Long qualified;
+        @Sum(value = "score", whenExpr = "g.score >= ${:minScore}",
+                havingOp = Op.Gte, orderBy = @OrderBy(type = OrderBy.Type.Desc))
+        Long points = 0L;
+        @Avg(value = "score", whenExpr = "g.score >= :minScore") Double average;
+        @Min(value = "score", whenExpr = "g.score >= :minScore") Integer lowest;
+        @Max(value = "score", whenExpr = "g.score < 0") Integer negativeMax;
+    }
+
+    @Test
+    @Transactional
+    void conditionalAggregatesKeepUnmatchedGroupsAndIndependentMetrics() {
+        String key = "when" + System.nanoTime();
+        for (int score : List.of(-5, 10, 20, 1)) {
+            entityManager.persist(new Group(key + score).setCategory(score == 1 ? key + "B" : key + "A").setScore(score));
+        }
+        entityManager.flush();
+        SelectDao<Group> query = dao.selectFrom(Group.class, "g").appendByQueryObj(new ScoreSummary())
+                .where("g.category in (:?, :?)", key + "A", key + "B").orderByAsc("category");
+        PagingData<ScoreSummary> page = query.findPaging(ScoreSummary.class,
+                new SimplePaging().setRequireTotals(true).setPageSize(2));
+        org.junit.jupiter.api.Assertions.assertEquals(2L, page.getTotals());
+        ScoreSummary a = page.getItems().get(0);
+        ScoreSummary b = page.getItems().get(1);
+        org.junit.jupiter.api.Assertions.assertEquals(List.of(3L, 2L, 30L, 15.0, 10, -5),
+                List.of(a.total, a.qualified, a.points, a.average, a.lowest, a.negativeMax));
+        org.junit.jupiter.api.Assertions.assertEquals(List.of(1L, 0L, 0L), List.of(b.total, b.qualified, b.points));
+        org.junit.jupiter.api.Assertions.assertNull(b.average);
+        org.junit.jupiter.api.Assertions.assertNull(b.lowest);
+        org.junit.jupiter.api.Assertions.assertNull(b.negativeMax);
+    }
 
     @Test
     void nativeCountBindsWhereGroupAndHavingInStatementOrder() {

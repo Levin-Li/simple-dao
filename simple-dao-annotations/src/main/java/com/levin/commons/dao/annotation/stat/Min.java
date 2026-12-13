@@ -49,6 +49,12 @@ public @interface Min {
      */
     String jsonPath() default "";
 
+    /**
+     * 当前聚合内部的 CASE WHEN 条件，只写谓词，例如 "g.score >= :minScore"。
+     * 条件不成立时使用 NULL，留空时按普通聚合处理。与控制注解是否生效的 condition 独立。
+     */
+    String whenExpr() default "";
+
 
     /**
      * aving 操作

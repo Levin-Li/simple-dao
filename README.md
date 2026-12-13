@@ -388,18 +388,10 @@ public class OrderStatReq {
     @Sum(value = "amount", alias = "totalAmount")
     BigDecimal totalAmount;
 
-    @Sum(value = "state", alias = "successCnt", fieldCases = {
-            @Case(elseExpr = "0", whenOptions = {
-                    @Case.When(whenExpr = "'SUCCESS'", thenExpr = "1")
-            })
-    })
+    @Count(whenExpr = "o.state = 'SUCCESS'")
     Long successCnt;
 
-    @Sum(value = "amount", alias = "successAmount", fieldCases = {
-            @Case(column = "state", elseExpr = "0", whenOptions = {
-                    @Case.When(whenExpr = "'SUCCESS'", thenExpr = "F$:amount")
-            })
-    })
+    @Sum(value = "amount", whenExpr = "o.state = 'SUCCESS'")
     BigDecimal successAmount;
 }
 ```
@@ -410,13 +402,13 @@ public class OrderStatReq {
 select state,
        count(*) as order_cnt,
        sum(amount) as total_amount,
-       sum(case when state = 'SUCCESS' then 1 else 0 end) as success_cnt,
+       count(case when state = 'SUCCESS' then 1 else null end) as success_cnt,
        sum(case when state = 'SUCCESS' then amount else 0 end) as success_amount
   from t_order
  group by state
 ```
 
-SQL 本身没问题，但一旦要把筛选条件、租户条件、分页、having、结果 DTO 映射也统一起来，代码就会变散。Simple DAO 的价值是让报表 DTO 同时表达“入参、统计字段、分组、having 和结果结构”。
+`whenExpr` 只控制当前指标的 CASE WHEN，所有订单仍参与总数和总金额统计。五种聚合的空值规则和动态参数示例见[条件统计](manual.md#125-case-条件统计)。
 
 所以，Simple DAO 和这些框架不是简单替代关系：
 

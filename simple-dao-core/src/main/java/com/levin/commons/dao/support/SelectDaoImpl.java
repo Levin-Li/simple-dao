@@ -845,6 +845,8 @@ public class SelectDaoImpl<T>
             } else {
                 having(expr, opParamValue);
             }
+        } else if (holder != null && expr.contains(getParamPlaceholder())) {
+            having(expr, holder.value);
         } else {
             having(expr);
         }
@@ -964,7 +966,7 @@ public class SelectDaoImpl<T>
                 groupByStatement(useNewAlias ? newAlias : oldExpr, holder.value);
             }
 
-            tryAppendHaving(bean, name, opAnnotation, useNewAlias ? newAlias : oldExpr, holder, value);
+            tryAppendHaving(bean, name, opAnnotation, useNewAlias ? newAlias : oldExpr, useNewAlias ? null : holder, value);
 
             // ORDER BY 也不能使用别名
             tryAppendOrderBy(bean, name, holder.value, useNewAlias ? newAlias : oldExpr, newAlias, opAnnotation);
@@ -1079,10 +1081,13 @@ public class SelectDaoImpl<T>
             }
 
             if (hasText(expr)) {
+                // 排序直接复用聚合表达式时，CASE 中的位置参数也要再绑定一次。
+                boolean repeatParams = QueryAnnotationUtil.isSamePackage(opAnnotation, GroupBy.class)
+                        && oldExpr.contains(getParamPlaceholder()) && expr.contains(oldExpr);
                 addOrderBy(orderBy.order(), expr
                         //如果来源是 GroupBy注解，强行改成
                         , (opAnnotation instanceof GroupBy) ? OrderBy.Scope.OnlyForGroupBy : orderBy.scope()
-                        , orderBy.type());
+                        , orderBy.type(), repeatParams ? new Object[]{value} : new Object[0]);
             }
         }
 

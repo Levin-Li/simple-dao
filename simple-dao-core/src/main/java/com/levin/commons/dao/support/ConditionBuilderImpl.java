@@ -3064,7 +3064,10 @@ public abstract class ConditionBuilderImpl<T extends ConditionBuilder<T, DOMAIN>
                 //字段别名和转换回调 求值回调
                 this::aroundColumnPrefix,
 
-                this::buildSubQuery, fieldCtxs);
+                this::buildSubQuery, fieldCtxs, switch (c.op()) {
+                    case Sum, Count, Avg, Min, Max -> ClassUtils.getValue(opAnnotation, "whenExpr", false);
+                    default -> "";
+                });
     }
 
     protected String getDefaultTextIfEmpty(String text, String prefix, String suffix, String defaultV) {

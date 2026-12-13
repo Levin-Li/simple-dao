@@ -7,16 +7,43 @@ import com.levin.commons.dao.PhysicalNamingStrategy;
 import com.levin.commons.dao.annotation.C;
 import com.levin.commons.dao.annotation.CList;
 import com.levin.commons.dao.annotation.Op;
+import com.levin.commons.dao.annotation.order.OrderBy;
+import com.levin.commons.dao.annotation.stat.Count;
+import com.levin.commons.dao.annotation.stat.Sum;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JsonProgrammaticBuilderTest {
+
+    static class ConditionalStats {
+        @Count(value = "logs", jsonPath = "$[0].logText", alias = "withText", whenExpr = "u.id > 10")
+        @Count(alias = "allRows", whenExpr = "  ")
+        Long counts;
+
+        @Sum(value = "id", whenExpr = "u.id > ${:cutoff}", orderBy = @OrderBy, havingOp = Op.Gt)
+        Long points = 50L;
+
+        @com.levin.commons.dao.annotation.Ignore
+        Long cutoff = 10L;
+    }
+
+    @Test
+    void conditionalAggregatesKeepEachProjectionAndItsParametersIndependent() {
+        SelectDaoImpl<TestUser> dao = new SelectDaoImpl<>(stubDao(), false, TestUser.class, "u");
+        dao.appendByQueryObj(new ConditionalStats()).where("u.id < :?", 100L).groupBy("name");
+        String sql = dao.genFinalStatement();
+        assertTrue(sql.contains("CASE WHEN u.id > 10 THEN json_value(cast(u.logs as json), '$[0].logText') ELSE NULL END"), sql);
+        assertTrue(sql.contains("Count( 1 )") && sql.contains("AS allRows"), sql);
+        assertEquals(List.of(10L, 100L, 10L, 50L, 10L),
+                dao.genFinalParamList().stream().filter(Long.class::isInstance).toList(), sql);
+    }
 
     @Test
     void selectDaoShouldBuildJsonWhereAndSelectExpressions() {

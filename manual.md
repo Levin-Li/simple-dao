@@ -2719,6 +2719,35 @@ order by avgScore desc
 
 ### 12.5 CASE 条件统计
 
+从 4.4.0 分支开始，`@Sum`、`@Count`、`@Avg`、`@Min` 和 `@Max` 都支持 `whenExpr`。只填写 CASE WHEN 的判断条件，可以用括号组合 AND、OR 和 NOT。条件只影响当前指标，未命中的行仍可参与其他统计，全部未命中的组也会保留。
+
+```java
+@TargetOption(entityClass = Order.class, alias = "o")
+class OrderStats {
+    @Ignore BigDecimal minAmount;
+    @GroupBy String orgId;
+    @Count Long totalCount;
+    @Count(whenExpr = "o.status = 'PAID'") Long paidCount;
+    @Sum(value = "amount", whenExpr = """
+        o.deleted = false and (o.status = 'PAID' or
+            (o.status = 'COMPLETED' and o.amount >= :minAmount))
+        """)
+    BigDecimal qualifiedAmount;
+    @Avg(value = "amount", whenExpr = "o.status = 'PAID'") Double paidAverage;
+}
+```
+
+在查询对象中为 `minAmount` 赋值，`@Ignore` 避免它成为独立的 WHERE 条件。使用当前查询的实体别名和属性名，原生 SQL 模式下使用实际列名。条件写在注解中，动态值通过 `:minAmount` 或 DAO 的 `${:minAmount}` 参数占位符绑定。
+
+| 注解 | 条件聚合形式 |
+|---|---|
+| `@Count` | `COUNT(CASE WHEN ... THEN 1 ELSE NULL END)` |
+| `@Count("amount")` | `COUNT(CASE WHEN ... THEN o.amount ELSE NULL END)`，只计非空值 |
+| `@Sum("amount")` | `SUM(CASE WHEN ... THEN o.amount ELSE 0 END)` |
+| `@Avg`、`@Min`、`@Max` | 未命中时返回 NULL，聚合时忽略该行 |
+
+`condition` 决定是否生成整个指标，`whenExpr` 决定每行对指标的贡献，`havingOp` 过滤聚合后的分组。留空或只填空白时沿用原有聚合。需要自定义 THEN、ELSE 或多分支 CASE 时可继续使用下面的 `fieldCases`。同时设置时，`whenExpr` 包在原有字段表达式外层。
+
 CASE 表达式在统计里很实用，适合把“满足某条件记 1，否则记 0”，再通过 `@Sum` 汇总成数量。
 
 这一节按常见业务场景组织，读的时候可以按需求直接跳：

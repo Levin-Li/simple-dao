@@ -113,6 +113,20 @@ public abstract class ExprUtils {
                                  Function<ValueHolder, String> subQueryBuilder,
                                  List<Map<String, ? extends Object>> contexts) {
 
+        return genExpr(c, name, isSubQuery, expectType, holder, paramPlaceholder, ctxEvalFunc,
+                domainFunc, aroundColumnPrefixFunc, subQueryBuilder, contexts, "");
+    }
+
+    /** 统计注解在字段转换后、聚合前应用独立的 CASE WHEN 条件。 */
+    public static String genExpr(C c, String name,
+                                 boolean isSubQuery, Class<?> expectType,
+                                 ValueHolder holder, String paramPlaceholder,
+                                 Function<String, Object> ctxEvalFunc,
+                                 @NotNull Function<String, String> domainFunc,
+                                 @NotNull BiFunction<String, String, String> aroundColumnPrefixFunc,
+                                 Function<ValueHolder, String> subQueryBuilder,
+                                 List<Map<String, ? extends Object>> contexts, String whenExpr) {
+
         final String domain = domainFunc != null ? domainFunc.apply(c.domain()) : c.domain();
 
         //是否字段表达式使用字段值
@@ -211,6 +225,16 @@ public abstract class ExprUtils {
             }
         }
 
+
+        if (hasText(whenExpr)) {
+            String otherwise = switch (op) {
+                case Sum -> "0";
+                case Count, Avg, Min, Max -> "NULL";
+                default -> throw new StatementBuildException("whenExpr 不支持操作 " + op);
+            };
+            String operand = op == Op.Count && "*".equals(fieldExpr) ? "1" : fieldExpr;
+            fieldExpr = "CASE WHEN " + whenExpr.trim() + " THEN " + operand + " ELSE " + otherwise + " END";
+        }
 
         String paramExpr = "";
 
