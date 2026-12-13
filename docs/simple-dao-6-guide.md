@@ -2,7 +2,7 @@
 
 > **设计预览，尚未发布。** 本页用示例约定 6.0 的用法。当前 4.x 项目请使用[快速接入](../quickstart.md)和[现行手册](../manual.md)。尤其不要把 6.0 的裸 `@OR` 直接复制到 4.x，它在旧版会影响后续字段。
 
-**想看真实结果？** [运行手册基准测试](#运行手册基准测试)。U1～U11 都有数据库用例，先用 4.4 运行时核对预期结果。新语法与旧版替代写法的区别见[测试对照表](../openspec/changes/c20261213-1135-simple-dao-6/test-plan.md#手册可执行基线)。
+**想看真实结果？** [运行手册基准测试](#运行手册基准测试)。U1～U15 都有数据库用例，先用 4.4 运行时核对预期结果。新语法与旧版替代写法的区别见[测试对照表](../openspec/changes/c20261213-1135-simple-dao-6/test-plan.md#手册可执行基线)。
 
 ## 第一次查询
 
@@ -47,6 +47,8 @@ String keyword;
 | 组合 AND、OR | [跨字段组合](#跨字段组合) · [组织和人员配对](#组织和人员配对) · [一个字段加入多个组](#一个字段加入多个组) |
 | 做统计或临时传值 | [条件报表](#条件报表) · [本次查询传变量](#本次查询传变量) · [表达式](#字段与参数表达式) · [变量速查](#变量速查) |
 | 新增、修改、删除 | [按条件更新 JSON](#按条件更新) · [安全查询与写入](#安全查询与写入) · [新增及事务](#多次读写一起提交) |
+| 防止重复加款，按旧版本改金额 | [乐观锁与增量更新](#乐观锁与增量更新) |
+| 跨表筛选和汇总 | [多表明细](#多表明细) · [多表分组报表](#多表分组报表) · [变量组合查询](#变量组合查询) |
 | 排查问题或升级 | [规则速查](#规则速查) · [常见问题](#常见问题) · [从 4.4 迁移](#迁移对照) |
 
 ## 列表查询
@@ -738,17 +740,157 @@ boolean removed = dao.singleDeleteByQueryObj(req, draftsOnly);
 - **为什么提示组不存在？** 检查大小写、父组以及定义该组的请求是否一起传入。类上写 name 和 parent，字段上写 group。父类已定义的组可以直接引用，无需重复定义。
 - **为什么只想过滤金额，结果整组订单都消失了？** 输入行用 WHERE，单项指标用 when 或 whenExpr，筛选已算出的分组用 havingOp。condition 决定是否启用注解。
 
+## 乐观锁与增量更新
+
+**U12 · 只给当前版本的已支付订单加一次金额。** 订单 1 的金额是 20.00，版本为 7。用户要加 5.25，传入的是增量 5.25 和读到的旧版本 7。不要在 Java 里先算出 25.25 再覆盖整列。
+
+```java
+@TargetOption(entityClass = Purchase.class, alias = "o")
+class AdjustAmount {
+    @Eq(require = true) Long id;
+    @Eq(value = "status", require = true) String expectedStatus = "PAID";
+
+    @Eq(value = "revision", require = true)
+    @Update(value = "revision", incrementMode = true, paramExpr = "1", condition = "")
+    Integer expectedRevision;
+
+    @Update(value = "amount", incrementMode = true,
+            convertNullValueForIncrementMode = false, require = true)
+    BigDecimal delta;
+}
+
+AdjustAmount change = new AdjustAmount();
+change.id = 1L;
+change.expectedRevision = 7;
+change.delta = new BigDecimal("5.25");
+boolean changed = dao.singleUpdateByQueryObj(change);
+```
+
+同一个 expectedRevision 上的 Eq 用旧值定位，Update 固定加 1。这里的 revision 是业务显式维护的非空版本列。服务端强制附加租户 T1。简化后的写入如下，单条操作可能另有行数预检查。
+
+```sql
+UPDATE guide_order
+SET amount = amount + :delta, revision = revision + 1
+WHERE id = :id AND status = :expectedStatus
+  AND revision = :expectedRevision AND tenant = :tenant
+```
+
+| 操作 | 结果 | 数据库金额 / 版本 |
+|---|---|---|
+| 首次提交版本 7，增加 5.25 | true | 25.25 / 8 |
+| 重复提交版本 7 | false，使用 uniqueUpdate 则抛异常 | 25.25 / 8 |
+| 使用版本 8，增量为 -2.75 | 成功 | 22.50 / 9 |
+| 条件不符或其他租户 | 未命中 | 两列都不变 |
+
+- **并发写入** 两个事务都读到版本 7，分别增加 5.25、9.75。最终只能是 25.25 / 8 或 29.75 / 8。失败后先核对最新状态和业务是否已处理，不能无条件换新版本重试。乐观锁不能代替跨请求的业务幂等键。
+- **扣减不能透支** 可在版本条件之外追加 `.gte("amount", debit)`，并用负增量扣减。余额不足时版本也不应前进。
+- **空值与精度** 上例要求原金额非空，关闭空值转零。若允许 NULL 起算，4.4 默认会生成 COALESCE，PostgreSQL 已验证 NULL 加 3.50 为 3.50。H2 默认转零路径曾把 20.00 加 5.25 保存为 25.00，尚未修复。H2 并发基准使用非空列语义，保留精确到分的断言。
+- **条件追加** 同一次写入可给 JSON 数组追加事件并按开关拼接备注。版本不符时不追加任何内容。参见 `u12_jsonAndConditionalStringAppendShareTheSameVersion`。
+
+## 多表明细
+
+**U13 · 订单和组织都有 id，怎样同时取出？** 给订单取别名 o，组织取别名 g。通过 domain 指明每一列来自哪张表，Java 字段名用于区分结果。组织编码在不同租户可重复，关联条件必须同时匹配租户。
+
+```java
+@TargetOption(entityClass = Purchase.class, alias = "o",
+    joinOptions = @JoinOption(entityClass = Organization.class, alias = "g",
+        type = Fetch.JoinType.Inner,
+        onExpr = "o.org = g.code and o.tenant = g.tenant"))
+class OrderDetail {
+    @Select(value = "id", domain = "o") Long orderId;
+    @Select(value = "id", domain = "g") Long orgId;
+    @Select(value = "name", domain = "g") String orgName;
+    @Eq(value = "status", domain = "o") String status = "PAID";
+    @Eq(value = "code", domain = "g") String code;
+}
+
+OrderDetail req = new OrderDetail();
+var page = dao.<Purchase>forSelect(req).orderByAsc("o.id")
+        .findPaging(OrderDetail.class,
+            new SimplePaging().setPageSize(3).setRequireTotals(true));
+```
+
+在基准数据中，租户 T1 共 4 张已支付订单。首页订单号为 1、4、7，组织主键为 11、11、13。设置 `req.code = "C"` 后重新构建查询，只返回 Gamma 的两笔订单。若某个编码意外关联出两行，先核对 ON 中的租户和业务键，避免用 DISTINCT 掩盖错误。
+
+## 多表分组报表
+
+**U14 · 没有订单的组织也要显示。** 从组织表开始 LEFT JOIN 订单，用 `@Count(value = "id", domain = "o")` 统计实际订单数。直接 COUNT(1) 会把没有订单的组织占位行也计入。
+
+```java
+@TargetOption(entityClass = Organization.class, alias = "g",
+    joinOptions = @JoinOption(entityClass = Purchase.class, alias = "o",
+        type = Fetch.JoinType.Left,
+        onExpr = "o.org = g.code and o.tenant = g.tenant"))
+class OrganizationReport {
+    @GroupBy(value = "name", domain = "g") String orgName;
+    @Count(value = "id", domain = "o") Long orders;
+    @Sum(value = "amount", domain = "o", whenExpr = "o.status = :paidState")
+    BigDecimal paid;
+    @Avg(value = "amount", domain = "o") Double average;
+    @Min(value = "amount", domain = "o") BigDecimal lowest;
+    @Max(value = "amount", domain = "o") BigDecimal highest;
+    @Ignore @CtxVar String paidState = "PAID";
+}
+```
+
+本例名称在租户内唯一。实际业务若允许重名，应同时按组织主键分组。这里只按支付状态统计金额，包含标记 deleted 的 PAID 40，口径与 U7 不同。
+
+| 组织 | 订单数 | 已支付金额 | 平均 | 最小 | 最大 |
+|---|---:|---:|---:|---:|---:|
+| Alpha | 4 | 60 | 65 | 20 | 120 |
+| Beta | 2 | 0 | 75 | 50 | 100 |
+| Empty | 0 | 0 | NULL | NULL | NULL |
+| Gamma | 2 | 30 | 30 | 30 | 30 |
+
+只要至少两单的组织，按全部订单金额倒序，每页两组。
+
+```java
+var page = dao.<Organization>forSelect(new OrganizationReport())
+        .having("count(o.id) >= :?", 2L)
+        .orderByDesc("sum(o.amount)")
+        .findPaging(OrganizationReport.class,
+            new SimplePaging().setPageSize(2).setRequireTotals(true));
+```
+
+总数为 3 组。第一页 Alpha、Beta，第二页 Gamma。把支付条件移到 WHERE 会影响全部指标并移除空组织。
+
+## 变量组合查询
+
+**U15 · 在一次查询里同时使用计算变量、动态别名与绑定参数。**
+
+```java
+class RuntimeFilter {
+    @Ignore @CtxVar(varName = "lowerBound", value = "#_fieldVal + 1")
+    Integer start = 1;
+
+    @Where(paramExpr = "m.id >= ${:lowerBound} and m.id < ${:upperBound}",
+           condition = "#_isQuery")
+    Boolean range = true;
+
+    @Eq(value = "enabled", domain = "#!spel: #tableAlias",
+        condition = "#_isQuery && #_fieldVal != null")
+    Boolean enabled = true;
+}
+
+var rows = dao.selectFrom(Material.class, "m")
+        .setContext(new HashMap<>(Map.of("tableAlias", "m", "upperBound", 5)))
+        .appendByQueryObj(new RuntimeFilter())
+        .orderByAsc("id").find(Material.class);
+```
+
+start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。还可对照基准中的 `u15_namedValuesAndTrustedColumnReplacement`，固定的列名进入查询文本，含单引号的姓名仍作为参数绑定。线程和全局默认值的隔离见[变量速查](#变量速查)。
+
 ## 运行手册基准测试
 
 在仓库根目录使用项目的 Maven 和 JDK。需要可连接的 PostgreSQL 测试库，沿用 examples 的 dev 数据源配置。连接账号需能创建临时表，数据库需支持项目使用的 JSON 函数。无需预先准备物料或订单数据。
 
 ```bash
-mvn -pl simple-dao-examples -am -Dtest=GuideBaselineTest -Dsurefire.failIfNoSpecifiedTests=false test -P '!01-跳过测试'
+mvn -pl simple-dao-examples -am '-Dtest=Guide*Test' -Dsurefire.failIfNoSpecifiedTests=false test -P '!01-跳过测试'
 ```
 
-只看条件报表时，把 `-Dtest=GuideBaselineTest` 换成 `'-Dtest=GuideBaselineTest#u07_*'`。其他章节同理，U1 对应 `u01_*`，U11 对应 `u11_*`。完整运行应看到 GuideBaselineTest 的 20 项测试全部通过。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
+只测乐观锁时使用 `'-Dtest=Guide*Test#u12_*'`。只测条件报表时使用 `'-Dtest=GuideBaselineTest#u07_*'`。完整运行共 34 项，基础 20 项、进阶 13 项、双事务并发 1 项。前两套使用 PostgreSQL 单连接临时表，并发用例使用独立 H2 数据库的两个连接。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
 
-[查看测试代码](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java) · [查看固定数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)
+[基础测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java) · [进阶测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideAdvancedBaselineTest.java) · [并发测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideOptimisticLockTest.java) · [固定数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)
 
 ## 迁移对照
 
