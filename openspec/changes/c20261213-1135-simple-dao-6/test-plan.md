@@ -111,8 +111,28 @@ deleted 在此是普通业务标记，仅参与指标判断。测试实体不要
 | P01 | 集合抓取，空页、501 个不同 ID、连接产生重复 ID | 空页 1 条查询，501 个 ID 需 3 条，不含 COUNT。重复 ID 保留顺序与完整集合 |
 | G01 | 生成带父类和组织权限组的 Query、Update、Delete、Id 请求并编译 | 新源码无旧逻辑注解。对照 U2 各入口的目标集合及缺失范围行为 |
 
+## U8 与 U9 的评审用例
+
+下列用例描述拟议的外部行为。兼容性对照分别查阅 4.4 手册第 6、18 章和实际测试。尤其要区分查询构建器的安全开关、JPA 的返回条数检查以及写入的实际影响行数。
+
+| 编号 | 场景 | 预期 |
+|---|---|---|
+| V01 | U8 三笔 80、120、600，独立调用分别传入 100 和 500 | 总数均为 3，金额为 720 和 600。第三次未传值不继承前值 |
+| V02 | 主请求 threshold=100 导出 minAmount，本次显式设为 500 | 金额 600，原对象仍为 100。下一次只导出得到 720 |
+| V03 | 主请求、嵌套对象、结果对象含同名开关，另加分页和回调 | _query 固定指向主请求，_this 跟随当前实例。无实例时不回退到其他请求 |
+| V04 | showAmount 为 false 时缺门槛，再改为 true，分别缺值和显式 null | 关闭时只查总数，开启时均明确报错。显式 null 不从线程补值 |
+| V05 | 同名注解导出、显式重复赋值、改写保留名、严格作用域 | 导出冲突报错，显式取最后值，保留名不可改，严格模式排除环境变量及 Bean |
+| V06 | 同值依次通过 @CtxVar、setContext、单变量入口提供给列表与分组计数，再进入子查询 | 结果一致，子查询的局部值不回写。原表达式常量与字段取值变量分别按 U6 验证 |
+| S01 | U9 当前租户 T1，无业务筛选，每页 20，只查总数或查列表 | 共 7 行，不含 id=7，纯计数不加载实体。越过配置上限或非正页大小时拒绝普通分页 |
+| S02 | 更新或删除仅含强制范围、逻辑删除标记或恒真条件 | 业务定位缺失时拒绝。仅赋值、只传行数上限也拒绝 |
+| S03 | 单条更新与删除分别构造 0、1、2 条命中 | single 为 false、true、异常；unique 为异常、成功、异常。失败后重新读取确认无部分修改 |
+| S04 | 批量选中空列表、全 null、100 条和 101 条，有效上限 100 | 前两项拒绝，100 条成功，101 条全部回滚或执行前拒绝 |
+| S05 | 预检查命中 100 条，另一事务在实际写入前使第 101 条匹配 | 若实际影响超限，必须回滚全部本次写入。并发测试记录隔离级别及实际可见行数 |
+| S06 | 通过 DTO、临时上下文和回调伪造可信身份、放宽上限或改变目标归属 | 不能扩大原有范围，越界写入不得提交。确认同一构建器的计数和明细均不包含其他租户 |
+
 ## 复用现有测试
 
 - L01～L15 和 N01～N03 对照 `DaoLogicGroupRuntimeTest`、`NamedLogicGroupTest`、`DetachedLogicGroupTest`、`DetachedLogicGroupEndTest`、`DaoLogicGroupJpaTest`。旧 END 的用例迁移后断言等价结果，不要求旧语法可编译。
 - A01～A05 对照 `DaoQueryExamplesTest` 和 `ExprUtilsTest`。W01～W03 对照 `DaoJsonExamplesTest`、`BatchCreateTest`。P01 对照 `CollectionFetchPaginationTest`。G01 对照 `DaoLogicGroupCodegenTest`、`GeneratedScopeJpaExecutionTest`。
 - 每项记录旧版结果、参考答案、新版结果和差异原因。新增语法标记为无旧语法，仍用等价查询对照。故意变化单独说明，不能以旧版输出自动覆盖参考答案。
+- V01～V06 对照 `DaoQueryExamplesTest.testCtxVarCaseStat` 及 `ExprUtilsTest` 的严格作用域测试。S01～S06 对照 `MandatoryConditionTest`、`MandatoryScopeExamplesTest`、`SingleUpdatePrecheckTest` 和 `SingleDeletePrecheckTest`。

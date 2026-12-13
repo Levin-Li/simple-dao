@@ -13,6 +13,9 @@
 | Java 代码临时追加条件 | [嵌套对象与回调](#嵌套对象与回调) |
 | 用同一个值比对旧数据并更新 JSON | [按条件更新](#按条件更新) |
 | 忽略大小写、分段显示或转换比较值 | [字段与参数表达式](#字段与参数表达式) |
+| 临时传入金额门槛，在结果对象上读取请求参数 | [本次查询传变量](#本次查询传变量) |
+| 查看固定变量名、同名优先级和缺值规则 | [变量速查](#变量速查) |
+| 查一页、改一条、限制批量更新或删除的范围 | [安全查询与写入](#安全查询与写入) |
 | 一次查询统计总单数和达标金额 | [条件报表](#条件报表) |
 | 排查条件消失、多查或少查 | [规则速查](#规则速查)和[常见问题](#常见问题) |
 | 从 4.4 迁移 | [迁移对照](#迁移对照) |
@@ -213,25 +216,42 @@ int changed = dao.updateTo(Customer.class)
 
 ## 字段与参数表达式
 
-**U6 · 需求**  查询时忽略首尾空格和大小写，展示时按分数分级，比较金额时按会员身份调整阈值。下面三个字段分别独立使用。
+**U6 · 查询时忽略首尾空格和大小写。** 假设数据库里是 `ana`，用户输入 `" Ana "`。先写普通的 `@Eq("name")`，它比较的是 `u.name = ?`。要在等号两边都做同样的处理，可以把函数包在原来那一侧的表达式外面。
 
 ```java
-@Eq(value = "name", fieldExpr = "LOWER(TRIM($$))", paramExpr = "LOWER(TRIM($$))")
-String name;
+import com.levin.commons.dao.annotation.C;
 
+@Eq(value = "name",
+    fieldExpr = "LOWER(TRIM(" + C.ORIGIN_EXPR + "))",
+    paramExpr = "LOWER(TRIM(" + C.ORIGIN_EXPR + "))")
+String name;
+```
+
+生成的条件是 `LOWER(TRIM(u.name)) = LOWER(TRIM(?))`，绑定值仍为 `" Ana "`。比较时两边都变成 `ana`。
+
+**读到 `C.ORIGIN_EXPR` 时，把它读作“这里放回原来的表达式”。** 旧代码中的 `$$` 就是这个常量的值。推荐引用常量，不必记符号。它不会读取名为 name 的变量，也不会把输入文本直接拼进 SQL。
+
+| 放在哪里 | 代入什么 | 例子 |
+|---|---|---|
+| fieldExpr、fieldCases | 当前步骤之前的字段表达式 | 已加别名的列、JSON 提取结果或上一步 CASE |
+| paramExpr、paramCases | 当前步骤之前的参数表达式 | 通常是绑定占位符 `?`，也可以是上一步 CASE |
+
+**按分数分级和会员身份调整阈值。** 下面两个字段分别独立使用。
+
+```java
 @Select(value = "score", fieldCases = @Case(value = {
-    @Case.Branch(when = "$$ >= 90", then = "'优秀'"),
-    @Case.Branch(when = "$$ >= 60", then = "'及格'")
+    @Case.Branch(when = C.ORIGIN_EXPR + " >= 90", then = "'优秀'"),
+    @Case.Branch(when = C.ORIGIN_EXPR + " >= 60", then = "'及格'")
 }, elseExpr = "'不及格'"))
 String level;
 
 @Gt(value = "amount", paramCases = @Case(
-    value = @Case.Branch(when = "o.vip = true", then = "$$ * 0.8"),
-    elseExpr = "$$"))
+    value = @Case.Branch(when = "o.vip = true", then = C.ORIGIN_EXPR + " * 0.8"),
+    elseExpr = C.ORIGIN_EXPR))
 BigDecimal threshold;
 ```
 
-在 fieldExpr 中，`$$` 代表当前列。在 paramExpr 和 paramCases 中，它代表当前输入值。第一例输入 `" Ana "` 可匹配 `"ana"`。第二例 90 分显示优秀，60 分显示及格。第三例输入 100 时，会员金额要大于 80，其他人要大于 100。CASE 按分支书写顺序取第一个命中项。
+90 分显示优秀，60 分显示及格。CASE 按书写顺序取第一个命中分支。金额输入 100 时，生成 `o.amount > CASE WHEN o.vip = true THEN ? * 0.8 ELSE ? END`，两个位置均绑定 100。会员门槛为 80，其他人是 100。
 
 ## 条件报表
 
@@ -285,6 +305,196 @@ BigDecimal qualifiedAmount;
 
 单条件可简写为 `@Count(when = @When(@C(value = "status", param = "PAID")))`。多个平铺的 C 默认相与。结构化条件支持 And → Or2 → And3 和 Or → And2 → Or3。超过三层时使用 whenExpr。大写 AND、OR 给请求条件分组，大小写混合的 And、Or 只在指标内部使用。
 
+## 本次查询传变量
+
+**U8 · 同一张订单报表，财务看 100 元以上的订单，运营看 500 元以上的订单。** 门槛只对本次调用有效。把它交给当前查询，DTO 就不必为每种报表增加字段。
+
+以下 `withVar`、`DaoVars`、`#_query` 和同名处理是 6.0 建议写法。4.4 已有 `setContext`、`@CtxVar` 和内置字段变量，详见[旧手册第六章](../manual.md#6-动态变量与上下文变量)。
+
+```java
+class ReportVars {
+    static final String MIN = "minAmount";
+    static final String SHOW = "showAmount";
+}
+
+class OrderMetrics {
+    @Count Long total;
+
+    @Sum(value = "amount",
+         condition = "#" + ReportVars.SHOW + " == true",
+         whenExpr = "o.amount >= :" + ReportVars.MIN)
+    BigDecimal largeAmount;
+}
+
+List<OrderMetrics> rows = dao.selectFrom(Order.class, "o")
+        .withVar(ReportVars.MIN, new BigDecimal("100"))
+        .withVar(ReportVars.SHOW, true)
+        .find(OrderMetrics.class);
+```
+
+同一范围内有三笔订单，金额分别为 80、120、600。门槛 100 时返回总数 3、金额 720。另建查询传 500 时返回总数 3、金额 600。开关为 false 时只查询总数，未选择的金额字段保持 null，毋须提供门槛。开关为 true 却没有门槛时，应提示 `OrderMetrics.largeAmount 缺少变量 minAmount`。
+
+多个值也可以一次传入。建议保留原有 `setContext` 作为批量入口，单个 `withVar` 只增补或替换一个键。先设置上下文，再追加请求、选择结果类型并执行。
+
+```java
+dao.selectFrom(Order.class, "o")
+    .setContext(Map.of(ReportVars.MIN, new BigDecimal("500"), ReportVars.SHOW, true))
+    .find(OrderMetrics.class);
+```
+
+### 调用方已有请求对象
+
+同一 DTO 上判断其他属性，直接写 `condition = "#showAmount == true"`。切换到结果 DTO 后，建议用固定的 `#_query` 读主请求。想让多个结果类型共用一个变量，或需要改名、计算、按条件导出时，沿用 `@CtxVar`。
+
+```java
+class ReportReq {
+    @Ignore @CtxVar(varName = ReportVars.MIN)
+    public BigDecimal threshold;
+
+    @Ignore
+    public boolean showAmount;
+}
+
+class ReportRow {
+    @Count Long total;
+    @Sum(value = "amount",
+         condition = "#_query.showAmount",
+         whenExpr = "o.amount >= :minAmount")
+    BigDecimal largeAmount;
+}
+
+ReportReq req = new ReportReq();
+req.threshold = new BigDecimal("100");
+req.showAmount = true;
+List<ReportRow> rows = dao.selectFrom(Order.class, "o")
+        .appendByQueryObj(req)
+        .find(ReportRow.class);
+```
+
+这里 `@Ignore` 让控制值不自动生成 WHERE。请求的 threshold 通过 `@CtxVar` 导出为 minAmount，结果对象直接用 `:minAmount`。需要临时改门槛时，在这次调用中加 `.withVar(ReportVars.MIN, new BigDecimal("500"))`，原请求仍为 100。若改用结构化条件，对应写法为 `@C(value = "amount", op = Op.Gte, paramRef = ReportVars.MIN)`。
+
+### 注入字段和导出变量
+
+| 需求 | 写法 | 值流向 |
+|---|---|---|
+| 服务端给查询提供当前用户 | `@InjectVar("_currentUserId") @Eq("creatorId") String creator;` | 已配置的注入来源 → 请求字段 → 比较参数 |
+| 请求里的日期给多个结果指标使用 | `@Ignore @CtxVar LocalDateTime weekBegin;` | 请求字段或 getter → 本次 DAO 上下文 |
+| 只导出有值的关键词 | `@CtxVar(varName = "term", condition = "#isNotEmpty(#_fieldVal)")` | 当前字段 → 命名变量 term |
+| 根据两个开关计算一个开关 | `@CtxVar(varName = "showExtra", value = "#showName == true or #showCode == true")` | 计算结果 → 命名变量 showExtra |
+| 服务方法临时传入阈值 | `.withVar("minAmount", min)` | 调用方 → 本次 DAO 上下文，不写回 DTO |
+
+单独写 `@InjectVar` 不会自动提供用户身份。应用需提供可信注入来源。操作必须依赖该值时，再声明必填和相应的数据范围策略。组织、用户、租户等可信值不能靠普通请求变量证明。
+
+## 变量速查
+
+**先看变量在哪儿用。** 判断“是否生成”用 SpEL，给数据库传值用绑定参数，引用被包裹的列或参数用 `C.ORIGIN_EXPR`。
+
+| 写法 | 用途 |
+|---|---|
+| `#showAmount`、`#_query.showAmount` | 在 condition 中读开关或主请求属性 |
+| `:minAmount` | 在 HQL / SQL 条件中绑定命名参数，优先使用 |
+| `${:weekBegin}` | 保留旧版 DAO 的参数占位写法，同样按值绑定 |
+| `paramRef = "minAmount"` | 结构化条件直接引用变量名，不加前缀 |
+| `C.ORIGIN_EXPR` | 把当前步骤的输入表达式放回函数或 CASE 中 |
+| `E_Order.amount`、`E_Order.F_amount` | 普通属性常量、带字段转换标记的常量。保留旧版 F$: 和 E$: 标记 |
+| `C.FIELD_VALUE`、`C.BLANK_VALUE` | 动态选择已允许的列、显式取消默认别名 |
+| `domain = "#!spel: #tableAlias"` | 从本次查询已经声明的别名中选择 |
+| `${name}` | 旧版直接替换语句文本，仅用于服务端固定片段。金额、时间、ID 等始终按值绑定 |
+
+### 哪些名字是固定的
+
+建议用 `DaoVars` 提供下列编译期字符串常量，常量值不含 SpEL 的井号。例如 `condition = "#" + DaoVars.QUERY + ".showAmount"` 等价于 `condition = "#_query.showAmount"`。常量名为设计提案。
+
+| 变量 | 建议常量 | 使用时如何理解 |
+|---|---|---|
+| `_query` | `DaoVars.QUERY` | 本次主请求对象，进入嵌套 DTO 或结果模型时仍指向它 |
+| `_this` | `DaoVars.THIS` | 当前解析的对象。只有结果类型而没有实例时不假造对象 |
+| `_fieldName` / `_name` | `DaoVars.FIELD_NAME` | 当前 DTO 属性名，保留旧简称 |
+| `_fieldVal` / `_val` | `DaoVars.FIELD_VALUE` | 当前输入值，和用于选择动态列的 `C.FIELD_VALUE` 不同 |
+| `_isQuery` / `_isSelect` | `DaoVars.IS_QUERY` | 当前操作为查询，包括分页列表和总数 |
+| `_isUpdate`、`_isDelete` | `DaoVars.IS_UPDATE`、`DaoVars.IS_DELETE` | 标识当前写入动作 |
+| `C.VALUE_EMPTY`、`C.VALUE_NOT_EMPTY` | 沿用已有常量 | 判断当前值是否为空。其他值可用 `#isEmpty(...)` 和 `#isNotEmpty(...)` |
+
+主请求默认取第一个顶层业务请求实例，跳过分页对象、Map、回调、实体类型和结果类型。后续附加对象不会替换主请求。没有主请求时不能解引用它。需要引用附加对象的值时，显式使用 `@CtxVar` 导出。
+
+### 同名变量怎么选
+
+以下是 6.0 建议规则，方便调用方预测最终取值。
+
+1. 框架保留名、内置函数和可信范围由框架管理。试图用普通参数改写这些值应报错。
+2. 普通业务变量先取本次显式传值，再取 `@CtxVar` 导出值，再取当前 DTO 同名属性，最后取线程与全局默认值。要准确读取原字段，明确写 `#_query.threshold` 或 `#_this.threshold`。普通 DTO 的隐式字段绑定仍取该字段，不因同名变量改变。
+3. 重复调用 withVar 使用最后一次显式值。两个不同来源的注解同名导出时报冲突，不能靠字段排列决定。旧版 `forceOverride` 的默认覆盖行为需在迁移时逐项检查。
+4. 已显式提供 null 不继续回退。启用的必需比较值缺失或为 null 时报告变量名和使用位置。可选比较通过 condition 明确跳过，判断数据库空值用 IsNull。缺失的可选开关用 `#showAmount == true`，未提供时不启用。
+5. 本次操作的列表、COUNT、预检查和实际写入共用同一份已绑定值。子查询可读取外层显式传值，自己的变量不回写外层。新建构建器后不继承上次临时值。
+6. 旧版线程上下文适合请求级公共值，全局上下文只放稳定配置。保留[严格作用域](严格表达式求值作用域.md)，启用后排除线程、全局和 Bean 解析，保留显式传值、请求对象、允许的导出及内置函数。权限判断始终使用可信策略。
+
+## 安全查询与写入
+
+**U9 · 先选业务动作。** 普通列表给出页大小。修改或删除时，先说清要处理哪些记录，再说明允许影响几条。普通调用沿用安全默认值。下面是 6.0 的建议行为，示例中的 20、100 是本次业务选择的上限。
+
+| 用户意图 | 建议入口 | 没有匹配记录 | 超过预期 |
+|---|---|---|---|
+| 看一页 | `findPaging(..., paging)` | 空列表 | 在允许的页大小内分页，超过服务端上限报错 |
+| 只查数量 | `count()` | 0 | 不加载明细，仍应用相同数据范围 |
+| 查一条，允许不存在 | `findUnique()` | null | 多条报错 |
+| 可以改不到，最多一条 | `singleUpdateByQueryObj(req)` | false | 多条报错并回滚 |
+| 必须改到一条 | `uniqueUpdateByQueryObj(req)` | 报错 | 多条报错并回滚 |
+| 删除一条 | `singleDeleteByQueryObj` 或 `uniqueDeleteByQueryObj` | 分别为 false 或报错 | 多条报错并回滚 |
+| 一批最多改 100 条 | `maxAffected(100)`，拟新增 | 0 | 整批拒绝或回滚，不截取前 100 条 |
+
+### 没填搜索词，能不能查
+
+可以。U1 中启用条件和关键词都为空时，仍允许在本租户内按页浏览。分页大小必须为正且不超过服务端配置。未指定大小时采用服务端有界默认值。旧版负数表示无限制的用法不建议在 6.0 普通入口继续使用。大批量导出采用稳定排序、分批读取，每批都应用同一数据范围。
+
+```java
+PagingData<Material> page = dao.selectFrom(Material.class, "m")
+        .orderByAsc("id")
+        .findPaging(Material.class, new SimplePaging()
+                .setPageIndex(1).setPageSize(20).setRequireTotals(true));
+```
+
+使用 U1 的数据，第一页有 7 行，总数也是 7。第 7 号属于 T2，不在结果内。这里假设应用已配置强制租户策略。页大小只限制本次返回的行数，不决定用户可以看到哪些行。
+
+### 修改一条，必须命中
+
+```java
+@TargetOption(entityClass = Order.class)
+class ConfirmOrder {
+    @Eq(require = true) Long id;
+    @Eq(value = "status", require = true) String expectedStatus;
+    @Update(value = "status", require = true) String nextStatus;
+}
+
+ConfirmOrder req = new ConfirmOrder();
+req.id = 42L;
+req.expectedStatus = "PENDING";
+req.nextStatus = "PAID";
+dao.uniqueUpdateByQueryObj(req);
+```
+
+只允许把可见范围中 42 号订单从 PENDING 改为 PAID。漏传 id 时，在执行前指出 `ConfirmOrder.id` 缺失。别人已经改过状态时命中 0 条，调用失败。若接口允许重复确认，使用 singleUpdate 并处理 false。0 条只能说明没有符合全部条件的记录，不能据此断定记录不存在。
+
+### 批量修改或删除
+
+```java
+if (selectedIds == null || selectedIds.isEmpty() || selectedIds.stream().anyMatch(Objects::isNull)) {
+    throw new IllegalArgumentException("请选择有效的订单 ID");
+}
+int changed = dao.updateTo(Order.class)
+        .set("status", "CLOSED")
+        .eq("status", "EXPIRED")
+        .in("id", selectedIds)
+        .maxAffected(100)
+        .update();
+```
+
+批量请求 DTO 可用 `@In(value = "id", require = true)` 声明必须生成 ID 条件，入口仍要校验元素。空选择不得退化为处理所有过期订单。批量删除遵循相同规则。只有 1 条记录也仍需有效业务条件。
+
+- **定位目标** 只计实际生效的业务条件。SET 字段、租户或组织强制范围、逻辑删除标记、恒真条件、分页限制都不能独自证明用户选定了目标。更新还需要至少一个有效赋值。
+- **核对数量** 以实际影响行数为准。即使预检查只有 100 条，写入时增加到 101 条，也要回滚整个事务。批量上限只能收紧服务端限制。
+- **保护范围** 列表、计数、预检查和写入都应用相同的可信范围。修改归属时还要检查新归属。组织权限组只在相应请求被解析时参与，不能替代独立强制策略。
+- **隔离临时值** `withVar`、`setContext`、`@CtxVar` 可以传筛选值，不能关闭安全模式、放宽行数上限或替换可信身份。普通业务接口不接受客户端传入的安全开关。旧版 `disableSafeMode()` 的维护脚本应单独审查，不能照搬为普通业务写法。
+
 ## 规则速查
 
 | 想表达什么 | 写在哪里 | 怎么写 |
@@ -317,8 +527,10 @@ BigDecimal qualifiedAmount;
 | OR(group="x") 隐式合并 | 类级 OR(name="x") 显式定义，按原树配置成员 | 需要逐条计数时给每个操作写 group，整体计数时给字段写 group |
 | 类级 DaoLogicGroup | 按 logicOp 改为 AND 或 OR | 保留 parent、condition、minConditions、unless，remark 迁到 desc |
 | 字段级 DaoLogicGroup | 提升为类级具名组或保留为局部组 | 含当前字段变量的条件必须重写，不能直接搬到类上 |
-| fieldFuncs、paramFuncs | fieldExpr、paramExpr 引用 $$ | 动态 Func.condition 逐例审查，不能丢弃启用条件 |
-| Case.When、whenOptions | Case.Branch、value | 简单 CASE 显式写 column="$$"，搜索 CASE 留空 |
+| fieldFuncs、paramFuncs | fieldExpr、paramExpr 引用 `C.ORIGIN_EXPR` | 动态 Func.condition 逐例审查，不能丢弃启用条件 |
+| Case.When、whenOptions | Case.Branch、value | 简单 CASE 显式写 `column = C.ORIGIN_EXPR`，搜索 CASE 留空 |
+| @CtxVar、setContext、线程与全局变量 | 保留来源，优先在本次操作显式传参 | 检查同名覆盖、forceOverride 和严格作用域，跨对象可明确读主请求 |
+| safeMode、disableSafeMode、负数限制 | 普通查询有界，明确选择单条或批量写入 | 盘点维护脚本和历史导出入口，强制数据范围始终有效 |
 | 生成请求父类及子类 | 先更新生成规则，再生成、编译并对照范围 | 禁止手改生成文件，保留 4.4 产物作对照 |
 
 旧写法中的裸 OR 和新局部 OR 同名，单靠编译无法发现跨字段语义变化。升级前必须据旧版源码、父类与实际条件树做清单，未确认归属的范围条件不得自动迁移。

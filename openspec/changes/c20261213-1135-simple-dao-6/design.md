@@ -71,7 +71,9 @@ List<OrderStats> rows = dao.findByQueryObj(OrderStats.class, req, extra);
 
 按[逻辑组规范](specs/logic-groups/spec.md)注册具名组，校验后将操作路由到目标组。去掉跨字段逻辑栈和 END。上下文按本次请求绑定，父组停用时不触发子组兜底或必需值校验。操作显式归组后只看其目标祖先链。
 
-fieldCases 和 paramCases 保留有序候选，取第一个启用的 Case。Case.Branch 的 when 和 then 为字符串表达式，按声明顺序匹配。普通 CASE 不引用结构化 When。字段依次解析域、路径、CASE、fieldExpr；参数依次解析来源、类型、CASE、paramExpr。每次引用 $$ 都沿用当前操作数，重复参数按最终渲染位置绑定。paramExpr 含 $$ 时是包装器，可包装 param 或 paramRef；无 $$ 时是独立来源，不能同时再指定另一来源。统计 when 或 whenExpr 包裹最终操作数后才聚合。
+fieldCases 和 paramCases 保留有序候选，取第一个启用的 Case。Case.Branch 的 when 和 then 为字符串表达式，按声明顺序匹配。普通 CASE 不引用结构化 When。字段依次解析域、路径、CASE、fieldExpr。参数依次解析来源、类型、CASE、paramExpr。引用 `C.ORIGIN_EXPR` 时放回该步骤输入的字段或参数表达式，重复引用的参数按最终渲染位置绑定。paramExpr 含该常量时可包装 param 或 paramRef，否则作为独立来源。统计 when 或 whenExpr 包裹最终操作数后才聚合。
+
+变量与安全模式的用户行为见[临时传值](../../../docs/simple-dao-6-guide.md#本次查询传变量)和[安全查询与写入](../../../docs/simple-dao-6-guide.md#安全查询与写入)。保留上下文、显式导出、必填定位、行数约束和严格作用域。单变量入口、保留名、覆盖优先级和批量上限写法均为待评审方案，暂不指定内部实现。
 
 ### 5. 交付与回退
 
