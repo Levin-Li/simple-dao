@@ -1,6 +1,28 @@
 # 6.0 功能测试设计
 
-每行用例都是后续自动化测试的输入和判定依据。当前只校验设计与参考 SQL，未实现的 6.0 用例不能标成已通过。对应[用户手册](../../../docs/simple-dao-6-guide.md)、[分组契约](specs/logic-groups/spec.md)、[统一操作](specs/operation-model/spec.md)及[聚合契约](specs/conditional-aggregation/spec.md)。
+每行用例都是自动化测试的输入和判定依据。对应[用户手册](../../../docs/simple-dao-6-guide.md)、[分组契约](specs/logic-groups/spec.md)、[统一操作](specs/operation-model/spec.md)及[聚合契约](specs/conditional-aggregation/spec.md)。
+
+## 手册可执行基线
+
+2026-12-13 在 6.0.0 分支使用与 14d143e5 相同的运行时代码执行[手册基准测试](../../../docs/simple-dao-6-guide.md#运行手册基准测试)。20 项通过，零失败、零跳过。以下编号表示手册场景覆盖，不代表 52 条功能矩阵、7 项真人走查或性能基准全部完成。
+
+| 手册 | 方法前缀 | 实际验证及迁移边界 |
+|---|---|---|
+| U1 | u01 | 从名称查找到双列搜索、false 与 null、两页明细和准确末页。当前使用 autoClose |
+| U2 | u02 | 多组权限、空组织和空人员，列表、总数、更新、删除均只命中 1、2、4。当前使用 DaoLogicGroup |
+| U3 | u03 | 关闭局部搜索后，独立 creator 条件仍生效。单成员 match 的 AND 已按等价根条件展开 |
+| U4 | u04 | 嵌套请求与编程式 OR 的命中集合一致。4.4 需显式标记嵌套 TargetOption，回调用 end 闭合 |
+| U5 | u05 | 同字段双注解验证语句结构。4.4 直接执行会把 Ana 当成已编码 JSON，数据库对照用 jsonSet 加注解 Eq，核对修改行数、原有键和其他租户 |
+| U6 | u06 | 旧 Func 对称转换，Hibernate 的 trim 参数先 cast 为 String。旧 Case 验证 90、60、59，绑定片段验证同一阈值用两次。6.0 需改用原表达式常量与 Branch |
+| U7 | u07 | 五类聚合、非空计数、零命中、HAVING 和分页。结构化三层 When 仍待新版对照 |
+| U8 | u08 | setContext 与 CtxVar(forceOverride=false) 临时覆盖，依次得到 720、600、720，关闭指标后只查总数。待替换为 withCtxVar 和主请求引用 |
+| U9 | u09 | 有界查询、无定位写入拒绝、单条基数。100 条提交与 101 条回滚用外层事务模拟上限，不代表 maxAffected 已实现 |
+| U10 | u10 | 附加 DTO、回调配对、分页和请求复用。向 search 组追加成员使用带 group 的附加对象，尚未验证新的 group 回调接口 |
+| U11 | u11 | Spring 声明式和模板式事务、版本冲突、主动回滚、日志失败及删除回滚。用真实数据库约束制造写入失败 |
+
+U7 的 PostgreSQL 观察值如下。入参为 T1 和 BigDecimal 阈值 100，每次请求总数的分页执行一条分组 SELECT 和一条派生 COUNT，不含准备数据。结果与下方 A、B、C 三行一致。HAVING 门槛 30 时按 org 升序分两页返回 A、C。SQL 次数取自本次 Hibernate 日志，尚未作为性能断言。
+
+每个用例在单连接上重建本会话的 PostgreSQL 临时表，关闭自动建表，测试后恢复原强制范围提供器。直接回读数据库用于核对 DAO 可见范围之外的行未被修改。事务用例不依赖测试框架统一回滚。
 
 ## 易用性走查
 

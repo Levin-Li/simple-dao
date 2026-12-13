@@ -2,6 +2,8 @@
 
 > **设计预览，尚未发布。** 本页用示例约定 6.0 的用法。当前 4.x 项目请使用[快速接入](../quickstart.md)和[现行手册](../manual.md)。尤其不要把 6.0 的裸 `@OR` 直接复制到 4.x，它在旧版会影响后续字段。
 
+**想看真实结果？** [运行手册基准测试](#运行手册基准测试)。U1～U11 都有数据库用例，先用 4.4 运行时核对预期结果。新语法与旧版替代写法的区别见[测试对照表](../openspec/changes/c20261213-1135-simple-dao-6/test-plan.md#手册可执行基线)。
+
 ## 第一次查询
 
 假设项目已注入 `SimpleDao dao`，物料实体叫 `Material`，当前只查看租户 T1 的数据。列表页要找“名称包含 blue 的已启用物料”，先写两个筛选条件。
@@ -735,6 +737,18 @@ boolean removed = dao.singleDeleteByQueryObj(req, draftsOnly);
 - **为什么有条件没有跟随字段一起关闭？** 操作自身写了 group，就直接进入那个组，参见 U3。
 - **为什么提示组不存在？** 检查大小写、父组以及定义该组的请求是否一起传入。类上写 name 和 parent，字段上写 group。父类已定义的组可以直接引用，无需重复定义。
 - **为什么只想过滤金额，结果整组订单都消失了？** 输入行用 WHERE，单项指标用 when 或 whenExpr，筛选已算出的分组用 havingOp。condition 决定是否启用注解。
+
+## 运行手册基准测试
+
+在仓库根目录使用项目的 Maven 和 JDK。需要可连接的 PostgreSQL 测试库，沿用 examples 的 dev 数据源配置。连接账号需能创建临时表，数据库需支持项目使用的 JSON 函数。无需预先准备物料或订单数据。
+
+```bash
+mvn -pl simple-dao-examples -am -Dtest=GuideBaselineTest -Dsurefire.failIfNoSpecifiedTests=false test -P '!01-跳过测试'
+```
+
+只看条件报表时，把 `-Dtest=GuideBaselineTest` 换成 `'-Dtest=GuideBaselineTest#u07_*'`。其他章节同理，U1 对应 `u01_*`，U11 对应 `u11_*`。完整运行应看到 GuideBaselineTest 的 20 项测试全部通过。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
+
+[查看测试代码](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java) · [查看固定数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)
 
 ## 迁移对照
 
