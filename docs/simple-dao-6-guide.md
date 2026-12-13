@@ -1,55 +1,65 @@
-# Simple DAO 6.0 用户手册
+# Simple DAO 6.0 用户手册（设计第一稿）
 
 > **设计预览，尚未发布。** 本页用示例约定 6.0 的用法。当前 4.x 项目请使用[快速接入](../quickstart.md)和[现行手册](../manual.md)。尤其不要把 6.0 的裸 `@OR` 直接复制到 4.x，它在旧版会影响后续字段。
 
-## 按需求找写法
+## 第一次查询
 
-| 我想做什么 | 从哪里开始 |
-|---|---|
-| 一个搜索框匹配名称或编码，另加启用状态 | [先跑通一个列表查询](#列表查询) |
-| 给不同输入框的条件加一对括号 | [跨字段组合](#跨字段组合) |
-| 制作、销售分别匹配，防止组织和人员串组 | [组织和人员配对](#组织和人员配对) |
-| 一个输入既参加本地 OR，又独立参加另一个组 | [一个字段加入多个组](#一个字段加入多个组) |
-| Java 代码临时追加条件 | [嵌套对象与回调](#嵌套对象与回调) |
-| 现有请求不够用，想复用附加 DTO 或一段 Java 条件 | [扩展基础查询](#基础查询不够用时) |
-| 选择多种查询注解，检查列表查询效率 | [条件速查](#常见查询先选注解)和[查询优化](#查询慢时先检查什么) |
-| 新增记录、带条件修改和删除，失败一起回滚 | [声明式与编程式事务](#多次读写一起提交) |
-| 用同一个值比对旧数据并更新 JSON | [按条件更新](#按条件更新) |
-| 忽略大小写、分段显示或转换比较值 | [字段与参数表达式](#字段与参数表达式) |
-| 临时传入金额门槛，在结果对象上读取请求参数 | [本次查询传变量](#本次查询传变量) |
-| 查看固定变量名、同名优先级和缺值规则 | [变量速查](#变量速查) |
-| 查一页、改一条、限制批量更新或删除的范围 | [安全查询与写入](#安全查询与写入) |
-| 一次查询统计总单数和达标金额 | [条件报表](#条件报表) |
-| 排查条件消失、多查或少查 | [规则速查](#规则速查)和[常见问题](#常见问题) |
-| 从 4.4 迁移 | [迁移对照](#迁移对照) |
-
-**先记住一条规则。** 普通条件默认用 AND 连接。只给同一个输入的多个条件加括号，就把 `@OR` 写在字段上。要把不同输入合起来，就在类上定义组，在每个条件上写 `group`。组内还需要分组时才用 `parent`。
-
-## 列表查询
-
-**U1 · 需求**  用户输入 blue，同时勾选“仅启用”。名称或编码中有 blue 就匹配，但停用的记录不显示。
-
-假设服务中已注入 `SimpleDao dao`，实体 `Material` 有 `id`、`name`、`code`、`enabled` 等属性。示例使用 Java 17，省略包声明和访问器。查询字段用实体属性名。注解来自 Simple DAO，逻辑注解使用大写的 `@OR`、`@AND`。
+假设项目已注入 `SimpleDao dao`，物料实体叫 `Material`，当前只查看租户 T1 的数据。列表页要找“名称包含 blue 的已启用物料”，先写两个筛选条件。
 
 ```java
+@TargetOption(entityClass = Material.class, alias = "m")
 class SearchReq {
-    @OR
-    @Contains("name") @Contains("code")
-    String keyword;
-
+    @Contains("name") String keyword;
     @Eq Boolean enabled;
 }
 ```
 
-在服务方法中给请求赋值，然后查询第一页。
+在服务方法里传值并查询。
 
 ```java
 SearchReq req = new SearchReq();
 req.keyword = "blue";
 req.enabled = true;
+List<Material> rows = dao.findByQueryObj(Material.class, req);
+```
 
+普通条件默认同时满足。`@Contains("name")` 用 keyword 搜实体的 name，`@Eq` 自动匹配同名的 enabled。按[下方数据](#示例数据)，命中 1、4。把 keyword 留空，只按启用状态查。把 enabled 设为 false 会查停用记录，设为 null 才会忽略这个筛选。
+
+**现在让同一个搜索框也能搜编码。** 只替换 keyword 字段上的注解，服务方法不用改。
+
+```java
+@OR
+@Contains("name")
+@Contains("code")
+String keyword;
+```
+
+现在命中 1、2、4、6。第 5 行虽然名称匹配，仍因停用被排除。只做普通查询，看到这里就够了。
+
+## 按需求找写法
+
+| 你接下来要做什么 | 直接看这里 |
+|---|---|
+| 翻页或加筛选 | [分页](#列表查询) · [常见注解](#常见查询先选注解) · [查询优化](#查询慢时先检查什么) |
+| 不改原请求，给另一个页面加条件 | [附加请求与 Java 扩展](#基础查询不够用时) · [嵌套对象](#嵌套对象与回调) |
+| 组合 AND、OR | [跨字段组合](#跨字段组合) · [组织和人员配对](#组织和人员配对) · [一个字段加入多个组](#一个字段加入多个组) |
+| 做统计或临时传值 | [条件报表](#条件报表) · [本次查询传变量](#本次查询传变量) · [表达式](#字段与参数表达式) · [变量速查](#变量速查) |
+| 新增、修改、删除 | [按条件更新 JSON](#按条件更新) · [安全查询与写入](#安全查询与写入) · [新增及事务](#多次读写一起提交) |
+| 排查问题或升级 | [规则速查](#规则速查) · [常见问题](#常见问题) · [从 4.4 迁移](#迁移对照) |
+
+## 列表查询
+
+**U1 · 把刚才的列表改为分页。** 继续用刚才的 req。只需要分页时，给原查询加一个分页对象。
+
+```java
 SimplePaging paging = new SimplePaging()
         .setPageIndex(1).setPageSize(2).setRequireTotals(true);
+PagingData<Material> page = dao.findPagingDataByQueryObj(Material.class, req, paging);
+```
+
+这次总数为 4，每页最多两条。要保证每次都按相同顺序翻页，指定稳定排序。下面用主键升序，替换上一段的 page 赋值即可。
+
+```java
 PagingData<Material> page = dao.selectFrom(Material.class, "m")
         .appendByQueryObj(req)
         .orderByAsc("id")
@@ -60,7 +70,7 @@ PagingData<Material> page = dao.selectFrom(Material.class, "m")
 
 ### 示例数据
 
-下表供 U1 到 U4 共用。假定当前用户在租户 T1，系统已应用可信租户范围。每例独立查询，按 id 升序。制作和销售两列都按“组织 / 人员”展示，横线表示 NULL。
+物料示例共用下表，系统已应用可信租户范围。每例独立查询，未显式排序时只比较命中集合。制作和销售两列都按“组织 / 人员”展示，横线表示 NULL。
 
 | id | 租户 | 启用 | 名称 | 编码 | 制作 | 销售 | 创建人 |
 |---:|---|---|---|---|---|---|---|
@@ -89,6 +99,127 @@ class TwoInputs {
 ```
 
 沿用 U1 的查询调用，把 req 换成 TwoInputs。传入 name 为 blue、code 为 blue-2、enabled 为 true，命中 1、2、4。第 6 行编码是 blue-6，精确匹配失败。只填写编码时命中 2。两个输入均为空时，仅保留启用状态和租户范围。
+
+## 基础查询不够用时
+
+**U10 · 一个物料列表，三个页面共用。** 普通页面只搜关键词。制作页面再按组织和编号范围筛选。待办页面还要根据当前用户判断参与关系。沿用[示例数据](#示例数据)，结果集按 id 列举，租户范围由服务端提供。
+
+| 需求发生在哪儿 | 优先选什么 | 原因 |
+|---|---|---|
+| 每个页面都有的筛选 | 基础请求上的注解 | 看字段就知道如何查询 |
+| 只有一类页面需要，经常复用 | 再传一个注解条件对象 | 不改基础请求，不复制原有字段 |
+| 每次条件相同，只有值或开关不同 | `withCtxVar` 或 `@CtxVar` | 只提供值，保持条件结构稳定 |
+| 运行时才知道有几组条件、怎样组合 | Java 回调 | 可以循环、分支、复用一段条件 |
+| 现有操作符无法表达的数据库能力 | 封装带参数的 HQL 或 SQL 片段 | 将方言差异留在一个可测试的地方 |
+| 要让多次读写一起提交或回滚 | [事务](#多次读写一起提交) | 事务包围整个业务动作 |
+
+### 第一步，复用已有请求
+
+直接复用[列表查询](#列表查询)中的 SearchReq。基础请求不需要知道将来还会增加哪些筛选。
+
+```java
+SearchReq base = new SearchReq();
+base.keyword = "blue";
+base.enabled = true;
+List<Material> rows = dao.findByQueryObj(Material.class, base);
+```
+
+命中 1、2、4、6。未指定排序时只比较命中集合。
+
+### 第二步，传入附加条件对象
+
+```java
+class ProductionFilter {
+    @In("prodOrg") List<String> organizations;
+    @Gte("id") Long firstId;
+    @Lt("id") Long endExclusive;
+}
+
+ProductionFilter extra = new ProductionFilter();
+extra.organizations = List.of("A");
+extra.firstId = 2L;
+extra.endExclusive = 7L;
+
+List<Material> rows = dao.findByQueryObj(Material.class, base, extra);
+```
+
+条件相当于 `(名称或编码包含 blue) AND 启用 AND 制作组织属于 A AND id >= 2 AND id < 7`，只命中 6。去掉 extra 后仍能得到原来的四条。这里的组织是业务筛选，不能代替权限范围。
+
+- 复用现有生成服务时，保留 `service.query(base, paging, extra)` 和 `service.count(base, extra)` 这类入口。base 需是该服务声明的请求类型，附加对象走 queryObjs 参数。只接收列名的重载不接收条件对象。
+- 基础 DTO 不能修改时，把差异放进 extra。只有接口确实需要一个扁平请求类型时，才考虑继承基础请求。嵌套 DTO 则适合请求本来就有子对象的场景。
+- 主对象确定查询目标。附加对象可以增加条件，不得静默改写主实体、别名、结果类型或分页。两个对象同时约束同一属性时取交集，后面的条件不会覆盖前面的条件。
+
+### 第三步，按需追加 Java 条件
+
+页面传来多对“制作组织和人员”，必须逐对匹配。两对输入 (A,U)、(B,V) 表达为 `(prodOrg=A AND prodUser=U) OR (prodOrg=B AND prodUser=V)`。不能拆成两个独立 IN，那会把 (A,V) 也算进去。
+
+```java
+record Pair(String org, String user) {}
+
+Consumer<SelectDao<Material>> assignedTo(List<Pair> pairs) {
+    if (pairs == null || pairs.isEmpty()) {
+        throw new IllegalArgumentException("至少选择一个组织和人员组合");
+    }
+    List<Pair> selected = List.copyOf(pairs);
+    for (Pair pair : selected) {
+        if (pair.org() == null || pair.org().isBlank()
+                || pair.user() == null || pair.user().isBlank()) {
+            throw new IllegalArgumentException("组织和人员须成对填写");
+        }
+    }
+    return q -> q.or(any -> {
+        for (Pair pair : selected) {
+            any.and(both -> both.eq(Material::getProdOrg, pair.org())
+                                 .eq(Material::getProdUser, pair.user()));
+        }
+    });
+}
+```
+
+沿用 4.x 的 Consumer 参数传递方式。6.0 的 `or(...)` 和 `and(...)` 在回调结束时自动闭合。可复用的是条件定义，每次查询分别创建构建器。
+
+```java
+var pairs = List.of(new Pair("A", "U"), new Pair("B", "V"));
+Consumer<SelectDao<Material>> match = assignedTo(pairs);
+Consumer<SelectDao<Material>> order = q -> q.orderByAsc(Material::getId);
+var paging = new SimplePaging().setPageIndex(1).setPageSize(2).setRequireTotals(true);
+
+PagingData<Material> page = dao.findPagingDataByQueryObj(
+        Material.class, base, paging, match, order);
+```
+
+命中 1、2、4，第一页是 1、2，总数 3。第 6 行是 (A,V)，必须排除。再把上一步的 extra 放到 match 前面，结果为空。扩展不需要先查出列表再在 Java 中筛选。
+
+### 追加条件的位置
+
+沿用[跨字段组合](#跨字段组合)的 TwoInputs，name 为 blue、code 为 blue-2、enabled 为 true。假设另有一条规则要匹配 id 为 6 的物料。
+
+| 调用 | 逻辑 | 命中 ID |
+|---|---|---|
+| 不扩展 | 启用 AND (名称匹配 OR 编码匹配) | 1、2、4 |
+| `.eq(Material::getId, 6L)` | 启用 AND (名称匹配 OR 编码匹配) AND id=6 | 空 |
+| `.group("search", g -> g.eq(Material::getId, 6L))` | 启用 AND (名称匹配 OR 编码匹配 OR id=6) | 1、2、4、6 |
+
+本例假定服务端已允许向 search 追加条件。默认只允许从根部追加，业务组须明确开放，权限组不能开放。查询对象上的局部 OR 只包住当前字段，外部不能靠紧邻字段或回调顺序加入它。找不到组、组不开放、查询对象与扩展的目标类型不一致时，在发出 SQL 前报告错误。
+
+### 常见查询先选注解
+
+| 想查什么 | 示例 | 注意事项 |
+|---|---|---|
+| 精确值和多选 | `@Eq String status`、`@In("status") List<String> states` | 同时提供时是交集 |
+| 起止日期任一可空 | `@Gte("createdAt") LocalDateTime start`、`@Lt("createdAt") LocalDateTime end` | 用下个周期零点作为右边界，避免漏掉小数秒 |
+| 包含和前缀 | `@Contains("name")`、`@StartsWith("code")` | 编码前缀能满足时优先选前缀，索引效果看执行计划 |
+| 未分配负责人 | `@IsNull(value = "ownerId", condition = "#_fieldVal == true") Boolean unassigned` | false 时不加条件 |
+| JSON 属性或数组成员 | `@Eq(value = "profile", jsonPath = "$.city")`、`@Eq(value = "tags", jsonPath = "$[*]")` | 数组成员精确匹配与文本包含不同 |
+| 多表同名字段 | `@Eq(value = "id", domain = "customer")` | 先声明关联与别名，domain 本身不会创建 JOIN |
+| 只取列表需要的列 | 结果 DTO 上的 `@Select("id")`、`@Select("name")` | 筛选放在请求上，结果 DTO 决定投影 |
+
+### 查询慢时先检查什么
+
+1. **是否真的要总数。** 只看下一页可以关闭 requireTotals，满页时 hasMore 只是估算。只要统计则关闭 requireResultList。需要准确判断满页末尾时保留总数。
+2. **是否取回了不显示的列或关联。** 列表只展示编号和名称就声明这两列。需要关联时明确抓取范围。集合抓取分页先查 ID，再加载当前页的关联，避免逐行查询。
+3. **条件是否在数据库分页前生效。** 先加基础请求、附加 DTO 和回调，再执行分页。列表与 COUNT 使用同一份过滤条件，分页只构建一次，回调不要发送消息、写库或调用终结方法。
+4. **排序是否稳定。** 业务排序列可能重复时追加主键。比较查询计划、实际 SQL 条数、返回行和耗时，再决定是否增加索引。大导出优先按稳定键分批读取。
 
 ## 组织和人员配对
 
@@ -174,164 +305,23 @@ class Filter {
 contact 两个字段均为 U、enabled 为 true，得到 1、2、3。等价的 Lambda 如下。混合方式可由 DTO 提供 enabled，由回调补充参与人 OR。
 
 ```java
-dao.query(Material.class)
+dao.selectFrom(Material.class, "m")
     .eq(Material::getEnabled, true)
     .or(g -> g.eq(Material::getProdUser, "U")
               .eq(Material::getSalesUser, "U"))
-    .list();
+    .find(Material.class);
 ```
 
 如果业务方法偶尔需要加一个条件，可以把注解和 Java 条件混用。这里 req 是 U1 的 SearchReq，keyword 为 blue，enabled 为 true。额外限制 id 大于 2，结果为 4、6。
 
 ```java
-dao.query(Material.class)
-    .apply(req)
+dao.selectFrom(Material.class, "m")
+    .appendByQueryObj(req)
     .gt(Material::getId, 2L)
-    .list();
+    .find(Material.class);
 ```
 
-普通追加条件与已有条件默认相与。要把额外条件放进已有的 OR，可用 `group("search", g -> g.eq(Material::getId, 6L))` 追加到明确开放的 search 组。组定义缺失时会报错。权限策略由服务端管理。
-
-## 基础查询不够用时
-
-**U10 · 一个物料列表，三个页面共用。** 普通页面只搜关键词。制作页面再按组织和编号范围筛选。待办页面还要根据当前用户判断参与关系。沿用[示例数据](#示例数据)，结果集按 id 列举，租户范围由服务端提供。
-
-| 需求发生在哪儿 | 优先选什么 | 原因 |
-|---|---|---|
-| 每个页面都有的筛选 | 基础请求上的注解 | 看字段就知道如何查询 |
-| 只有一类页面需要，经常复用 | 再传一个注解条件对象 | 不改基础请求，不复制原有字段 |
-| 每次条件相同，只有值或开关不同 | `withCtxVar` 或 `@CtxVar` | 只提供值，保持条件结构稳定 |
-| 运行时才知道有几组条件、怎样组合 | Java 回调 | 可以循环、分支、复用一段条件 |
-| 现有操作符无法表达的数据库能力 | 封装带参数的 HQL 或 SQL 片段 | 将方言差异留在一个可测试的地方 |
-| 要让多次读写一起提交或回滚 | [事务](#多次读写一起提交) | 事务包围整个业务动作 |
-
-### 第一步，写基础请求
-
-```java
-@TargetOption(entityClass = Material.class, alias = "m")
-class MaterialSearch {
-    @OR
-    @Contains("name") @Contains("code")
-    String keyword;
-
-    @Eq Boolean enabled;
-}
-
-MaterialSearch base = new MaterialSearch();
-base.keyword = "blue";
-base.enabled = true;
-List<Material> rows = dao.findByQueryObj(Material.class, base);
-```
-
-命中集合为 1、2、4、6。上面只展示过滤，未显式指定排序的列表不保证返回顺序。只做普通查询，读到这里就可以开始用。
-
-### 第二步，传入附加条件对象
-
-```java
-class ProductionFilter {
-    @In("prodOrg") List<String> organizations;
-    @Gte("id") Long firstId;
-    @Lt("id") Long endExclusive;
-}
-
-ProductionFilter extra = new ProductionFilter();
-extra.organizations = List.of("A");
-extra.firstId = 2L;
-extra.endExclusive = 7L;
-
-List<Material> rows = dao.findByQueryObj(Material.class, base, extra);
-```
-
-条件相当于 `(名称或编码包含 blue) AND 启用 AND 制作组织属于 A AND id >= 2 AND id < 7`，只命中 6。去掉 extra 后仍能得到原来的四条。这里的组织是业务筛选，不能代替权限范围。
-
-- 复用现有生成服务时，保留 `service.query(base, paging, extra)` 和 `service.count(base, extra)` 这类入口。base 需是该服务声明的请求类型，附加对象走 queryObjs 参数。只接收列名的重载不接收条件对象。
-- 基础 DTO 不能修改时，把差异放进 extra。只有接口确实需要一个扁平请求类型时，才考虑继承基础请求。嵌套 DTO 则适合请求本来就有子对象的场景。
-- 主对象确定查询目标。附加对象可以增加条件，不得静默改写主实体、别名、结果类型或分页。两个对象同时约束同一属性时取交集，后面的条件不会覆盖前面的条件。
-
-### 第三步，按需追加 Java 条件
-
-页面传来多对“制作组织和人员”，必须逐对匹配。两对输入 (A,U)、(B,V) 表达为 `(prodOrg=A AND prodUser=U) OR (prodOrg=B AND prodUser=V)`。不能拆成两个独立 IN，那会把 (A,V) 也算进去。
-
-```java
-record Pair(String org, String user) {}
-
-Consumer<SelectDao<Material>> assignedTo(List<Pair> pairs) {
-    if (pairs == null || pairs.isEmpty()) {
-        throw new IllegalArgumentException("至少选择一个组织和人员组合");
-    }
-    List<Pair> selected = List.copyOf(pairs);
-    for (Pair pair : selected) {
-        if (pair.org() == null || pair.org().isBlank()
-                || pair.user() == null || pair.user().isBlank()) {
-            throw new IllegalArgumentException("组织和人员须成对填写");
-        }
-    }
-    return q -> q.or(any -> {
-        for (Pair pair : selected) {
-            any.and(both -> both.eq(Material::getProdOrg, pair.org())
-                                 .eq(Material::getProdUser, pair.user()));
-        }
-    });
-}
-```
-
-下面保留 4.x 的 Consumer 参数传递方式，作用域式 `or(...)` 和 `and(...)` 为 6.0 拟议语法。可复用的是条件定义，每次查询分别创建构建器。
-
-```java
-var pairs = List.of(new Pair("A", "U"), new Pair("B", "V"));
-Consumer<SelectDao<Material>> match = assignedTo(pairs);
-Consumer<SelectDao<Material>> order = q -> q.orderByAsc(Material::getId);
-var paging = new SimplePaging().setPageIndex(1).setPageSize(2).setRequireTotals(true);
-
-PagingData<Material> page = dao.findPagingDataByQueryObj(
-        Material.class, base, paging, match, order);
-```
-
-命中 1、2、4，第一页是 1、2，总数 3。第 6 行是 (A,V)，必须排除。再把上一步的 extra 放到 match 前面，结果为空。扩展不需要先查出列表再在 Java 中筛选。
-
-### 追加到根条件，还是加入已有 OR
-
-沿用[跨字段组合](#跨字段组合)的 TwoInputs，name 为 blue、code 为 blue-2、enabled 为 true。假设另有一条规则要匹配 id 为 6 的物料。
-
-| 调用 | 逻辑 | 命中 ID |
-|---|---|---|
-| 不扩展 | 启用 AND (名称匹配 OR 编码匹配) | 1、2、4 |
-| `.eq(Material::getId, 6L)` | 启用 AND (名称匹配 OR 编码匹配) AND id=6 | 空 |
-| `.group("search", g -> g.eq(Material::getId, 6L))` | 启用 AND (名称匹配 OR 编码匹配 OR id=6) | 1、2、4、6 |
-
-只有明确开放的业务组允许追加。查询对象上的局部 OR 只包住当前字段，外部不能靠紧邻字段或回调顺序加入它。找不到组、组不开放、查询对象与扩展的目标类型不一致时，在发出 SQL 前报告错误。
-
-### 常见查询先选注解
-
-| 想查什么 | 示例 | 注意事项 |
-|---|---|---|
-| 精确值和多选 | `@Eq String status`、`@In("status") List<String> states` | 同时提供时是交集 |
-| 起止日期任一可空 | `@Gte("createdAt") LocalDateTime start`、`@Lt("createdAt") LocalDateTime end` | 用下个周期零点作为右边界，避免漏掉小数秒 |
-| 包含和前缀 | `@Contains("name")`、`@StartsWith("code")` | 编码前缀能满足时优先选前缀，索引效果看执行计划 |
-| 未分配负责人 | `@IsNull(value = "ownerId", condition = "#_fieldVal == true") Boolean unassigned` | false 时不加条件 |
-| JSON 属性或数组成员 | `@Eq(value = "profile", jsonPath = "$.city")`、`@Eq(value = "tags", jsonPath = "$[*]")` | 数组成员精确匹配与文本包含不同 |
-| 多表同名字段 | `@Eq(value = "id", domain = "customer")` | 先声明关联与别名，domain 本身不会创建 JOIN |
-| 只取列表需要的列 | 结果 DTO 上的 `@Select("id")`、`@Select("name")` | 筛选放在请求上，结果 DTO 决定投影 |
-
-### 查询慢时先检查什么
-
-1. **是否真的要总数。** 只看下一页可以关闭 requireTotals，满页时 hasMore 只是估算。只要统计则关闭 requireResultList。需要准确判断满页末尾时保留总数。
-2. **是否取回了不显示的列或关联。** 列表只展示编号和名称就声明这两列。需要关联时明确抓取范围。集合抓取分页先查 ID，再加载当前页的关联，避免逐行查询。
-3. **条件是否在数据库分页前生效。** 先加基础请求、附加 DTO 和回调，再执行分页。列表与 COUNT 使用同一份过滤条件，分页只构建一次，回调不要发送消息、写库或调用终结方法。
-4. **排序是否稳定。** 业务排序列可能重复时追加主键。比较查询计划、实际 SQL 条数、返回行和耗时，再决定是否增加索引。大导出优先按稳定键分批读取。
-
-### 还有哪些查询值得简化
-
-下面是待评审的新增能力，方法名尚未确定。它们应当能直接复用上面的 base、extra 和 match。
-
-| 业务问题 | 建议入口 | 希望省掉的工作 |
-|---|---|---|
-| 是否存在匹配的物料 | `exists()` | 只取是否命中，不为判断存在加载实体或统计全部记录 |
-| 无限滚动是否还有下一页 | `slice(pageSize)` | 取至多一条额外记录判断下一页，返回前去掉它，免查总数 |
-| 时间相同的记录如何稳定翻页 | `seekAfter(cursor, pageSize)` | 用业务排序键和唯一主键定位下一页，避免深分页跳过大量记录 |
-| 为什么某个查询条件没生效 | `explain()` | 本地显示条件来源、所属组、跳过原因和参数类型，默认不显示值，不执行数据库查询 |
-
-优先评审 exists 和 slice。列表若因关联查询发生去重，slice 必须在与列表相同的分页单位上判断下一页。游标须匹配当前筛选、排序和数据范围，不能替代每次请求的授权校验。
+普通追加条件默认与原条件相与。想扩大搜索框的匹配范围，请看[追加条件的位置](#追加条件的位置)。
 
 ## 按条件更新
 
@@ -455,7 +445,7 @@ BigDecimal qualifiedAmount;
 
 方法名中的 `Ctx` 是 Context（上下文）的缩写。`withCtxVar("showAmount", true)` 把开关放入本次 DAO 操作的上下文，注解通过 `#showAmount` 读取它。
 
-以下 `withCtxVar`、`DaoVars`、`#_query` 和同名处理是 6.0 建议写法。4.4 已有 `setContext`、`@CtxVar` 和内置字段变量，详见[旧手册第六章](../manual.md#6-动态变量与上下文变量)。
+以下 `withCtxVar`、`DaoVars`、`#_query` 和同名处理是 6.0 第一稿写法。4.4 已有 `setContext`、`@CtxVar` 和内置字段变量，详见[旧手册第六章](../manual.md#6-动态变量与上下文变量)。
 
 ```java
 class ReportVars {
@@ -480,7 +470,7 @@ List<OrderMetrics> rows = dao.selectFrom(Order.class, "o")
 
 同一范围内有三笔订单，金额分别为 80、120、600。门槛 100 时返回总数 3、金额 720。另建查询传 500 时返回总数 3、金额 600。开关为 false 时只查询总数，未选择的金额字段保持 null，毋须提供门槛。开关为 true 却没有门槛时，应提示 `OrderMetrics.largeAmount 缺少变量 minAmount`。
 
-多个值也可以一次传入。建议保留原有 `setContext` 作为批量入口，单个 `withCtxVar` 只增补或替换一个键。先设置上下文，再追加请求、选择结果类型并执行。
+多个值用 `setContext` 一次设置，单个 `withCtxVar` 只增补或替换一个键。先设置上下文，再追加请求、选择结果类型并执行。
 
 ```java
 dao.selectFrom(Order.class, "o")
@@ -565,7 +555,7 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
 
 ### 同名变量怎么选
 
-以下是 6.0 建议规则，方便调用方预测最终取值。
+以下是 6.0 第一稿规则，方便调用方预测最终取值。
 
 1. 框架保留名、内置函数和可信范围由框架管理。试图用普通参数改写这些值应报错。
 2. 普通业务变量先取本次显式传值，再取 `@CtxVar` 导出值，再取当前 DTO 同名属性，最后取线程与全局默认值。要准确读取原字段，明确写 `#_query.threshold` 或 `#_this.threshold`。普通 DTO 的隐式字段绑定仍取该字段，不因同名变量改变。
@@ -576,7 +566,7 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
 
 ## 安全查询与写入
 
-**U9 · 先选业务动作。** 普通列表给出页大小。修改或删除时，先说清要处理哪些记录，再说明允许影响几条。普通调用沿用安全默认值。下面是 6.0 的建议行为，示例中的 20、100 是本次业务选择的上限。
+**U9 · 先选业务动作。** 普通列表给出页大小。修改或删除时，先说清要处理哪些记录，再说明允许影响几条。普通调用沿用安全默认值。以下为第一稿约定的行为，示例中的 20、100 是本次业务选择的上限。
 
 | 用户意图 | 建议入口 | 没有匹配记录 | 超过预期 |
 |---|---|---|---|
@@ -590,7 +580,7 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
 
 ### 没填搜索词，能不能查
 
-可以。U1 中启用条件和关键词都为空时，仍允许在本租户内按页浏览。分页大小必须为正且不超过服务端配置。未指定大小时采用服务端有界默认值。旧版负数表示无限制的用法不建议在 6.0 普通入口继续使用。大批量导出采用稳定排序、分批读取，每批都应用同一数据范围。
+可以。U1 中启用条件和关键词都为空时，仍允许在本租户内按页浏览。分页大小必须为正且不超过服务端配置。未指定大小时采用服务端有界默认值。6.0 普通分页入口拒绝零或负的页大小。大批量导出采用稳定排序、分批读取，每批都应用同一数据范围。
 
 ```java
 PagingData<Material> page = dao.selectFrom(Material.class, "m")
@@ -733,6 +723,11 @@ boolean removed = dao.singleDeleteByQueryObj(req, draftsOnly);
 | 组启用但缺少必要参数 | 逻辑注解 | `minConditions = 1, unless = "1=2"`，不足时整组替换为假 |
 
 ### 常见问题
+
+- **搜索框不填时会查什么？** U1 只保留启用状态。若用户必须输入关键词，给必需的比较设置 `require = true`。空值要报错还是允许浏览，取决于该接口用途。
+- **为什么一个页面加了筛选，其他页面也跟着变了？** 检查是否把页面专属条件写进共享请求。把它移到附加 DTO，只在该页面传入。
+- **为什么列表和总数不一致？** 检查两次调用是否传入了相同的附加对象和回调。需要两者时优先一次分页取回，避免手工拼两套筛选。
+- **为什么改了 0 条？** 检查主键、旧状态、版本与可信范围。允许未命中用 singleUpdate，必须命中用 uniqueUpdate。不要通过移除范围条件重试。
 
 - **为什么调换字段位置没改变括号？** 6.0 以声明归属为准。想把两个输入放在同一个 OR，给它们指定相同的组名。
 - **为什么传了两个组织仍然条件不足？** 一个 IN 只算一项。局部子树和生效的子组各算一项。子组产生兜底也算一项。独立恒假谓词不计数。

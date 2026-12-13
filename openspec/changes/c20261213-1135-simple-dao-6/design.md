@@ -20,7 +20,7 @@
 @TargetOption(entityClass = Order.class, alias = "o")
 class OrderQuery {
     @Gte("createdAt") LocalDateTime start;
-    @Ignore BigDecimal minAmount;
+    @Ignore @CtxVar BigDecimal minAmount;
 }
 
 class OrderStats {
@@ -39,6 +39,8 @@ class OrderStats {
     BigDecimal qualifiedAmount;
 }
 
+OrderQuery req = new OrderQuery();
+req.minAmount = new BigDecimal("100");
 Consumer<SelectDao<Order>> extra = q -> q.eq(Order::getEnabled, true);
 List<OrderStats> rows = dao.findByQueryObj(OrderStats.class, req, extra);
 ```
@@ -73,7 +75,7 @@ List<OrderStats> rows = dao.findByQueryObj(OrderStats.class, req, extra);
 
 fieldCases 和 paramCases 保留有序候选，取第一个启用的 Case。Case.Branch 的 when 和 then 为字符串表达式，按声明顺序匹配。普通 CASE 不引用结构化 When。字段依次解析域、路径、CASE、fieldExpr。参数依次解析来源、类型、CASE、paramExpr。引用 `C.ORIGIN_EXPR` 时放回该步骤输入的字段或参数表达式，重复引用的参数按最终渲染位置绑定。paramExpr 含该常量时可包装 param 或 paramRef，否则作为独立来源。统计 when 或 whenExpr 包裹最终操作数后才聚合。
 
-变量与安全模式的用户行为见[临时传值](../../../docs/simple-dao-6-guide.md#本次查询传变量)和[安全查询与写入](../../../docs/simple-dao-6-guide.md#安全查询与写入)。保留上下文、显式导出、必填定位、行数约束和严格作用域。单变量入口、保留名、覆盖优先级和批量上限写法均为待评审方案，暂不指定内部实现。
+变量与安全模式的用户行为见[临时传值](../../../docs/simple-dao-6-guide.md#本次查询传变量)和[安全查询与写入](../../../docs/simple-dao-6-guide.md#安全查询与写入)。单变量入口统一为 `withCtxVar`。第一稿按手册约定验证主请求引用、变量优先级与写入上限。常量名及批量上限方法签名在编译样例时复核，内部实现另行设计。
 
 ### 5. 交付与回退
 

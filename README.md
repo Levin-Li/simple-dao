@@ -1,6 +1,6 @@
 # Simple DAO
 
-**正在评审 6.0？** 从[6.0 用户手册草案](docs/simple-dao-6-guide.md)开始，按业务场景查看注解、输入和查询结果。6.0 新语法尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
+**[6.0 用户手册 · 设计第一稿](docs/simple-dao-6-guide.md)** 从两个筛选条件开始，逐步学会多列搜索、分页和查询扩展。6.0 尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
 
 [![JitPack](https://www.jitpack.io/v/Levin-Li/simple-dao.svg)](https://www.jitpack.io/#Levin-Li/simple-dao)
 
