@@ -39,7 +39,7 @@ class JsonProgrammaticBuilderTest {
         SelectDaoImpl<TestUser> dao = new SelectDaoImpl<>(stubDao(), false, TestUser.class, "u");
         dao.appendByQueryObj(new ConditionalStats()).where("u.id < :?", 100L).groupBy("name");
         String sql = dao.genFinalStatement();
-        assertTrue(sql.contains("CASE WHEN u.id > 10 THEN json_value(cast(u.logs as json), '$[0].logText') ELSE NULL END"), sql);
+        assertTrue(sql.contains("CASE WHEN u.id > 10 THEN nullif(cast(json_query(cast(u.logs as json), '$[0].logText') as String), 'null') ELSE NULL END"), sql);
         assertTrue(sql.contains("Count( 1 )") && sql.contains("AS allRows"), sql);
         assertEquals(List.of(10L, 100L, 10L, 50L, 10L),
                 dao.genFinalParamList().stream().filter(Long.class::isInstance).toList(), sql);
@@ -79,7 +79,7 @@ class JsonProgrammaticBuilderTest {
         assertTrue(statement.contains("cast(json_query(cast(u.roleList as json), '$[*]') as String) not like :?"), statement);
         assertTrue(statement.contains("json_exists(cast(u.logs as json), '$[0].logText')"), statement);
         assertTrue(statement.contains("not json_exists(cast(u.logs as json), '$[1].logText')"), statement);
-        assertTrue(statement.contains("COALESCE(cast(json_query(cast(u.logs as json), '$[0].logText') as String), json_value(cast(u.logs as json), '$[0].logText')) as firstLogText"), statement);
+        assertTrue(statement.contains("COALESCE(json_value(cast(u.logs as json), '$[0].logText'), cast(json_query(cast(u.logs as json), '$[0].logText') as String)) as firstLogText"), statement);
         assertTrue(statement.contains("json_value(cast(u.logs as json), '$[0].logText') as firstLogValue"), statement);
         assertTrue(statement.contains("json_query(cast(u.logs as json), '$[*]') as allLogs"), statement);
     }

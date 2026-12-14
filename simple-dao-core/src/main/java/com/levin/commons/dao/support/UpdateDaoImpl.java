@@ -314,16 +314,17 @@ public class UpdateDaoImpl<T>
     }
 
     private Object wrapJsonParam(Object paramValue) {
+        // 实体 JSON 列会触发通用原子值包装。路径写入应按实际值类型绑定，
+        // 普通字符串不能当作已序列化的 JSON 文档。
+        if (paramValue instanceof PrimitiveValueWrapper<?> wrapper && !(paramValue instanceof JsonParam)) {
+            paramValue = wrapper.get();
+        }
         if (paramValue == null) {
             return JsonParam.of("null");
         }
 
         if (paramValue instanceof JsonParam) {
             return paramValue;
-        }
-
-        if (paramValue instanceof PrimitiveValueWrapper) {
-            return JsonParam.of(((PrimitiveValueWrapper<?>) paramValue).get());
         }
 
         if (!(paramValue instanceof ValueHolder)

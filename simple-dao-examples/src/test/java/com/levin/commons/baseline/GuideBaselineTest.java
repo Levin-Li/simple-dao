@@ -145,29 +145,17 @@ class GuideBaselineTest extends GuideDatabase {
         assertEquals(List.of(4L, 6L), ids(materials(new SearchReq()).gt("id", 2L).find(Material.class)));
     }
 
-    static class BothPaths {
-        @Update(value = "profile", jsonPath = "$.nickname")
-        @Eq(value = "history", jsonPath = "$.oldNickname")
-        String nickname = "Ana";
-    }
-
     static class RenameReq {
+        @Update(value = "profile", jsonPath = "$.nickname")
         @Eq(value = "history", jsonPath = "$.oldNickname")
         String nickname = "Ana";
     }
 
     @Test
     void u05_updateJsonOnlyWhenBothHistoryAndTenantMatch() {
-        var statement = dao.updateTo(Material.class).appendByQueryObj(new BothPaths()).eq("id", 1L);
-        String hql = statement.genFinalStatement();
-        assertTrue(hql.contains("json_set(profile, '$.nickname'"), hql);
-        assertTrue(hql.contains("json_value(cast(history as json), '$.oldNickname')"), hql);
-
-        // 4.4 对 JSON 列的 @Update 会把普通字符串当作已编码文档，基线用链式赋值。
         RenameReq req = new RenameReq();
         for (long id : List.of(1L, 2L, 7L)) {
             int changed = tx.execute(status -> dao.updateTo(Material.class)
-                    .jsonSet("profile", "$.nickname", req.nickname)
                     .appendByQueryObj(req).eq("id", id).update());
             assertEquals(id == 1 ? 1 : 0, changed);
         }

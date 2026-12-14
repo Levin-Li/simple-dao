@@ -3791,6 +3791,8 @@ where (select count(*) from Task where user = u.id) > ?
 
 ## 15. JSON Path 例子
 
+以下为 4.x 用法。6.0 分支的[投影与类型规则](docs/simple-dao-6-guide.md#从-json-字段查询和取值)、[数值聚合精度](docs/simple-dao-6-guide.md#按-json-子字段统计)和[JSON 更新与版本检查](docs/simple-dao-6-guide.md#修改-json-并检查版本)另见新版手册。
+
 当前支持两种 JSON Path 写法：
 
 - 注解式：在 `@Contains`、`@Select`、`@Update` 等注解上声明 `jsonPath`。

@@ -2,7 +2,7 @@
 
 > **设计预览，尚未发布。** 本页用示例约定 6.0 的用法。当前 4.x 项目请使用[快速接入](../quickstart.md)和[现行手册](../manual.md)。尤其不要把 6.0 的裸 `@OR` 直接复制到 4.x，它在旧版会影响后续字段。
 
-**想看真实结果？** [运行手册基准测试](#运行手册基准测试)。U1～U15 都有数据库用例，先用 4.4 运行时核对预期结果。新语法与旧版替代写法的区别见[测试对照表](../openspec/changes/c20261213-1135-simple-dao-6/test-plan.md#手册可执行基线)。
+**想看真实结果？** [运行手册基准测试](#运行手册基准测试)。U1～U18 都有数据库用例。沿用 4.4 的业务基线，JSON 增强使用 6.0 分支实现。新语法与旧版替代写法的区别见[测试对照表](../openspec/changes/c20261213-1135-simple-dao-6/test-plan.md#手册可执行基线)。
 
 ## 第一次查询
 
@@ -46,6 +46,7 @@ String keyword;
 | 不改原请求，给另一个页面加条件 | [附加请求与 Java 扩展](#基础查询不够用时) · [嵌套对象](#嵌套对象与回调) |
 | 组合 AND、OR | [跨字段组合](#跨字段组合) · [组织和人员配对](#组织和人员配对) · [一个字段加入多个组](#一个字段加入多个组) |
 | 做统计或临时传值 | [条件报表](#条件报表) · [本次查询传变量](#本次查询传变量) · [表达式](#字段与参数表达式) · [变量速查](#变量速查) |
+| 操作 JSON 字段 | [查子字段和数组](#从-json-字段查询和取值) · [分组统计](#按-json-子字段统计) · [带版本更新](#修改-json-并检查版本) |
 | 新增、修改、删除 | [按条件更新 JSON](#按条件更新) · [安全查询与写入](#安全查询与写入) · [新增及事务](#多次读写一起提交) |
 | 防止重复加款，按旧版本改金额 | [乐观锁与增量更新](#乐观锁与增量更新) |
 | 跨表筛选和汇总 | [多表明细](#多表明细) · [多表分组报表](#多表分组报表) · [变量组合查询](#变量组合查询) |
@@ -880,6 +881,131 @@ var rows = dao.selectFrom(Material.class, "m")
 
 start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。还可对照基准中的 `u15_namedValuesAndTrustedColumnReplacement`，固定的列名进入查询文本，含单引号的姓名仍作为参数绑定。线程和全局默认值的隔离见[变量速查](#变量速查)。
 
+## 从 JSON 字段查询和取值
+
+**U16 · 查广州的 VIP 物料。** 假设实体的 profile 已映射到 JSON 列。普通列写字段名，JSON 子字段再加一项 `jsonPath`。下面的数据表示一条记录。
+
+```json
+{"city":"广州","score":12.5,"active":true,"tags":["VIP","A"],"note":null}
+```
+
+```java
+class ProfileSearch {
+    @Eq(value = "profile", jsonPath = "$.city") String city;
+    @Eq(value = "profile", jsonPath = "$.tags[*]") String tag;
+}
+
+ProfileSearch req = new ProfileSearch();
+req.city = "广州";
+req.tag = "VIP";
+List<Material> rows = dao.selectFrom(Material.class, "m")
+        .appendByQueryObj(req).find(Material.class);
+```
+
+在手册 JSON 测试中，结果只有 1 号。2 号的标签是 VIP_PLUS，3 号城市为上海，7 号属于其他租户。通配路径上的等值比较表示至少一个数组成员精确匹配。
+
+**只需要名称和城市时**，在结果 DTO 中声明需要的列。下面直接沿用原请求。
+
+```java
+class MaterialItem {
+    @Select("name") String name;
+    @Select(value = "profile", jsonPath = "$.city") String city;
+}
+
+List<MaterialItem> items = dao.selectFrom(Material.class, "m")
+        .appendByQueryObj(req).find(MaterialItem.class);
+```
+
+city 直接得到 Java 字符串 `广州`。如果目标是 JSON 对象或数组，通用投影会保留 JSON 文本。只查标量可显式选 `jsonValueSelect`，只查结构用 `jsonQuerySelect`。
+
+**要区分数值、布尔值和同名字符串时**，使用带类型参数的链式比较。可以直接追加到原有注解查询。
+
+```java
+var query = dao.selectFrom(Material.class, "m")
+        .appendByQueryObj(req)
+        .jsonEq("profile", "$.active", true)
+        .jsonGte("profile", "$.score", new BigDecimal("10"));
+```
+
+| 用户意图 | 推荐写法 |
+|---|---|
+| 比较数字 12.5 | `jsonEq("profile", "$.score", new BigDecimal("12.5"))` |
+| 比较字符串 12.5 | `jsonEq("profile", "$.score", "12.5")` |
+| 标签含完整成员 | `jsonContains("profile", "$.tags[*]", "VIP")` |
+| 只判断 note 键存在，值允许为 JSON null | `jsonExists("profile", "$.note")` |
+| 判断已存文档缺少 note 键 | `jsonNotExists("profile", "$.note")` |
+
+## 按 JSON 子字段统计
+
+**U17 · 按城市分组，区分总记录数和有评分的记录数。** 保留没有评分的记录，平均分仅计算有分值的行。
+
+```java
+class CityStats {
+    @GroupBy(value = "profile", jsonPath = "$.city") String city;
+    @Count Long rowsInCity;
+    @Count(value = "profile", jsonPath = "$.score") Long scored;
+    @Sum(value = "profile", jsonPath = "$.score") BigDecimal total;
+    @Avg(value = "profile", jsonPath = "$.score") Double average;
+    @Min(value = "profile", jsonPath = "$.score") BigDecimal minimum;
+    @Max(value = "profile", jsonPath = "$.score") BigDecimal maximum;
+}
+
+var page = dao.selectFrom(Material.class, "m")
+        .appendByQueryObj(new CityStats())
+        .jsonExists("profile", "$.city")
+        .findPaging(CityStats.class, new SimplePaging().setRequireTotals(true));
+```
+
+| 城市 | 总行数 | 评分数 | 总分 | 平均 | 最低 | 最高 |
+|---|---:|---:|---:|---:|---:|---:|
+| 广州 | 2 | 2 | 20 | 10 | 7.5 | 12.5 |
+| 上海 | 2 | 1 | 30 | 30 | 30 | 30 |
+
+分页总数为 2 个城市。SUM 和 AVG 读取数值，MIN 和 MAX 按结果属性的声明类型选择数值或文本比较。数值路径在 Hibernate 查询中使用 `BigDecimal(38,12)`，超过 12 位小数或 26 位整数的业务需单独验证精度和范围。路径必须定位到单值，不要拿数组通配路径直接求和。只统计某种状态时，仍可在该指标上使用 [whenExpr](#条件报表)。
+
+## 修改 JSON 并检查版本
+
+**U18 · 只修改指定路径。** 下面一次更新城市、启用状态和评分。传普通 Java 值即可，框架按值的类型绑定。字符串 `"123"` 仍是字符串，布尔值 false 仍是布尔值。
+
+```java
+@TargetOption(entityClass = Material.class, alias = "m")
+class Patch {
+    @Eq(require = true) Long id;
+    @Update(value = "profile", jsonPath = "$.city") String city;
+    @Update(value = "profile", jsonPath = "$.active") Boolean active;
+    @Update(value = "profile", jsonPath = "$.score") BigDecimal score;
+}
+
+Patch patch = new Patch();
+patch.id = 1L;
+patch.city = "广州";
+patch.active = false;
+patch.score = new BigDecimal("8.25");
+dao.uniqueUpdateByQueryObj(patch);
+```
+
+同列三个操作合成一次赋值，保留原有 tags 和 note。默认空字段不会参与更新。需要明确写空值时按下表选择，局部更新以已有 JSON 文档和父路径为前提。
+
+| 目标 | 操作 |
+|---|---|
+| 保留键并设为 JSON null | `jsonSet("profile", "$.note", null)` |
+| 删除键 | `jsonRemove("profile", "$.note")` |
+| 清空为数组或对象 | `jsonSet("profile", "$.tags", List.of())` 或 `jsonSet("profile", "$.settings", Map.of())` |
+| 整列置 SQL NULL | `setNull("profile")` |
+
+沿用 [U12 的乐观锁请求](#乐观锁与增量更新)，在同一条 UPDATE 中记入 JSON 事件。
+
+```java
+int changed = dao.updateTo(Purchase.class, "o")
+        .appendByQueryObj(change)
+        .jsonArrayAppend("events", Map.of("attempt", 1))
+        .update();
+```
+
+以金额 20、版本 7 为起点，第一次增加 5.25 后版本为 8，事件数组只有一个对象。再提交版本 7，影响行数为 0，金额和事件均不变。更新路径必须明确，`$.tags[*]` 这类多值路径会在构建时拒绝。
+
+**4.4 迁移提示。** 6.0 分支已在 PostgreSQL 上验证以上行为。通用 JSON 投影优先返回标量，依赖额外引号的旧代码应移除重复解码。普通字符串写入路径时不会被当成已编码文档；要保存对象或数组请传 Map、DTO 或 List。其他方言按实际 Hibernate 支持验证。
+
 ## 运行手册基准测试
 
 在仓库根目录使用项目的 Maven 和 JDK。需要可连接的 PostgreSQL 测试库，沿用 examples 的 dev 数据源配置。连接账号需能创建临时表，数据库需支持项目使用的 JSON 函数。无需预先准备物料或订单数据。
@@ -888,9 +1014,9 @@ start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。�
 mvn -pl simple-dao-examples -am '-Dtest=Guide*Test' -Dsurefire.failIfNoSpecifiedTests=false test -P '!01-跳过测试'
 ```
 
-只测乐观锁时使用 `'-Dtest=Guide*Test#u12_*'`。只测条件报表时使用 `'-Dtest=GuideBaselineTest#u07_*'`。完整运行共 34 项，基础 20 项、进阶 13 项、双事务并发 1 项。前两套使用 PostgreSQL 单连接临时表，并发用例使用独立 H2 数据库的两个连接。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
+只测乐观锁时使用 `'-Dtest=Guide*Test#u12_*'`。只测条件报表时使用 `'-Dtest=GuideBaselineTest#u07_*'`。只测 JSON 专项用 `-Dtest=GuideJsonTest`。完整运行共 44 项，基础 20 项、进阶 13 项、JSON 10 项、双事务并发 1 项。前三套使用 PostgreSQL 单连接临时表，并发用例使用独立 H2 数据库的两个连接。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
 
-[基础测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java) · [进阶测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideAdvancedBaselineTest.java) · [并发测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideOptimisticLockTest.java) · [固定数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)
+[JSON 测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideJsonTest.java) · [基础测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java) · [进阶测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideAdvancedBaselineTest.java) · [并发测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideOptimisticLockTest.java) · [固定数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)
 
 ## 迁移对照
 

@@ -70,14 +70,13 @@ public abstract class JsonExprSupport {
     }
 
     /**
-     * 生成适合 Select 场景的 JSON 提取表达式：优先 `json_query` 提取对象/数组，失败时用 `json_value` 兜底提取标量。
+     * 先读取标量，避免 JSON 字符串带额外引号。对象和数组回退到 JSON 文本。
      * 来源文档：Hibernate ORM 7 User Guide，JSON functions: `json_query()` 与 `json_value()`;
      * Javadocs: `JsonQueryFunction`、`JsonValueFunction`，参考 {@value #HIBERNATE_USER_GUIDE_JSON_FUNCTIONS} 和 {@value #HIBERNATE_JSON_FUNCTION_JAVADOCS}。
      */
     public static String jsonSelectableExpr(String fieldExpr, String jsonPath) {
-        String jsonExpr = queryJsonExpr(fieldExpr);
-        return "COALESCE(" + jsonTextExpr("json_query(" + jsonExpr + ", '" + jsonPath + "')")
-                + ", json_value(" + jsonExpr + ", '" + jsonPath + "'))";
+        return "COALESCE(" + jsonValueExpr(fieldExpr, jsonPath)
+                + ", " + jsonTextExpr(jsonQueryExpr(fieldExpr, jsonPath)) + ")";
     }
 
     /**

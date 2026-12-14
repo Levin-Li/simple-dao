@@ -1489,7 +1489,7 @@ class DaoJsonExamplesTest extends DaoExamplesTestSupport {
         Assert.isTrue(statement.contains("json_exists(cast(u.roleList as json), '$[*]?(@ == $value)' passing :? as value)"),
                 "Contains 注解的 wildcard JSON 路径应生成数组元素精确匹配条件");
         Assert.isTrue(statement.contains("json_exists(") && statement.contains("'$[0].logText'"), "Exists 注解应生成 json_exists");
-        Assert.isTrue(statement.contains("COALESCE(cast(json_query(") && statement.contains("json_value("), "Select 注解应同时兼容对象/数组和标量 JSON 路径");
+        Assert.isTrue(statement.contains("COALESCE(json_value(") && statement.contains("cast(json_query("), "Select 注解应同时兼容对象/数组和标量 JSON 路径");
     }
 
     @Test

@@ -219,6 +219,14 @@ public abstract class ExprUtils {
                     }
                 } else if (Op.Select.equals(op)) {
                     fieldExpr = JsonExprSupport.jsonSelectableExpr(fieldExpr, jsonPathSpec.getRawPath());
+                } else if (op == Op.Sum || op == Op.Avg
+                        || ((op == Op.Min || op == Op.Max) && expectType != null
+                        && Number.class.isAssignableFrom(ClassUtils.resolvePrimitiveIfNecessary(expectType)))) {
+                    // Hibernate 默认 BigDecimal 映射可能在聚合前就把每一行舍入到两位。
+                    fieldExpr = JsonExprSupport.jsonValueExpr(fieldExpr, jsonPathSpec.getRawPath(), "returning BigDecimal(38,12)");
+                } else if (op == Op.Count) {
+                    String json = JsonExprSupport.jsonQueryExpr(fieldExpr, jsonPathSpec.getRawPath());
+                    fieldExpr = "nullif(" + JsonExprSupport.jsonTextExpr(json) + ", 'null')";
                 } else {
                     fieldExpr = JsonExprSupport.jsonValueExpr(fieldExpr, jsonPathSpec.getRawPath());
                 }

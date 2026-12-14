@@ -12,6 +12,8 @@ import com.levin.commons.dao.annotation.order.OrderBy;
 import com.levin.commons.dao.annotation.order.SimpleOrderBy;
 import com.levin.commons.dao.annotation.select.Select;
 import com.levin.commons.dao.annotation.stat.GroupBy;
+import com.levin.commons.dao.annotation.stat.Max;
+import com.levin.commons.dao.annotation.stat.Min;
 import com.levin.commons.dao.exception.DaoSecurityException;
 import com.levin.commons.dao.exception.StatementBuildException;
 import com.levin.commons.dao.repository.annotation.QueryRequest;
@@ -60,6 +62,7 @@ public class SelectDaoImpl<T>
     final SimpleList<String> selectColumns = new SimpleList<>(false, new ArrayList(5), DELIMITER);
 
     final Map<String, Object[/* 实体属性名，DTO 对象字段或方法 */]> selectColumnsMap = new LinkedHashMap<>(7);
+    private final Map<String, String> projectionAliases = new HashMap<>();
 
     final List selectParamValues = new ArrayList(7);
 
@@ -937,6 +940,12 @@ public class SelectDaoImpl<T>
 
         hasStatColumns = true;
 
+        // JSON 列本身通常是 Map。极值的比较类型应由统计字段决定。
+        if (varType != null && ((opAnnotation instanceof Min min && hasText(min.jsonPath()))
+                || (opAnnotation instanceof Max max && hasText(max.jsonPath())))) {
+            entityAttrType = varType;
+        }
+
         genExprAndProcess(bean, fieldOrMethod, entityAttrType, name, varType, value, isWrapperParamValue, opAnnotation, varAnnotations, (expr, holder) -> {
 
             boolean isGroupBy = opAnnotation instanceof GroupBy;
@@ -1111,6 +1120,9 @@ public class SelectDaoImpl<T>
 
         String key = hasText(alias) ? alias : QLUtils.parseSelectColumn(expr);
 
+        if (hasText(alias)) {
+            projectionAliases.put(expr.trim(), alias);
+        }
         selectColumnsMap.put(key, new Object[]{name, fieldOrMethod});
     }
 
@@ -1717,7 +1729,16 @@ public class SelectDaoImpl<T>
 
     private List<List<String>> getAliases(int arrayLen) {
 
-        List<String[]> selectColumns = QLUtils.parseSelectColumns(null, this.selectColumns.toString());
+        // 注解已明确给出别名，不再要求 SQL 解析器识别 Hibernate 的 JSON RETURNING 等语法。
+        List<String[]> selectColumns = new ArrayList<>(arrayLen);
+        for (String column : this.selectColumns.getList()) {
+            String alias = projectionAliases.get(column.trim());
+            if (alias != null) {
+                selectColumns.add(new String[]{column, alias});
+            } else {
+                selectColumns.addAll(QLUtils.parseSelectColumns(null, column));
+            }
+        }
 
         //如果数组长度
         if (arrayLen != selectColumns.size()) {

@@ -2,6 +2,8 @@
 
 **[6.0 用户手册 · 设计第一稿](docs/simple-dao-6-guide.md)** 从两个筛选条件开始，逐步学会多列搜索、分页和查询扩展。6.0 尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
 
+6.0 分支的 [JSON 使用示例](docs/simple-dao-6-guide.md#从-json-字段查询和取值)已在 PostgreSQL 上验证。用 `@Eq(value = "profile", jsonPath = "$.city")` 筛选城市，或用相同路径做投影、分组和局部更新。通用投影的字符串不再带 JSON 外层引号，迁移前请检查下游是否重复解码。
+
 [![JitPack](https://www.jitpack.io/v/Levin-Li/simple-dao.svg)](https://www.jitpack.io/#Levin-Li/simple-dao)
 
 **Simple DAO 是一个面向 Java 业务系统的 DAO 增强框架：把查询、分页、排序、更新、删除、统计、多表关联和代码生成都收敛到“请求 DTO + 注解”里。**
