@@ -3791,7 +3791,7 @@ where (select count(*) from Task where user = u.id) > ?
 
 ## 15. JSON Path 例子
 
-以下为 4.x 用法。6.0 分支的[投影与类型规则](docs/simple-dao-6-guide.md#从-json-字段查询和取值)、[数值聚合精度](docs/simple-dao-6-guide.md#按-json-子字段统计)和[JSON 更新与版本检查](docs/simple-dao-6-guide.md#修改-json-并检查版本)另见新版手册。
+以下为 4.x 用法。使用 6.0 分支时，请从 [JSON 场景速查](docs/simple-dao-6-guide.md#json-场景速查)选择任务，也可以直接查看[数组多选](docs/simple-dao-6-guide.md#数组多选)、[空值判断](docs/simple-dao-6-guide.md#空值怎么查)、[分组统计](docs/simple-dao-6-guide.md#按-json-子字段统计)和[局部修改](docs/simple-dao-6-guide.md#局部修改怎么选)。
 
 当前支持两种 JSON Path 写法：
 

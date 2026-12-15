@@ -46,7 +46,7 @@ String keyword;
 | 不改原请求，给另一个页面加条件 | [附加请求与 Java 扩展](#基础查询不够用时) · [嵌套对象](#嵌套对象与回调) |
 | 组合 AND、OR | [跨字段组合](#跨字段组合) · [组织和人员配对](#组织和人员配对) · [一个字段加入多个组](#一个字段加入多个组) |
 | 做统计或临时传值 | [条件报表](#条件报表) · [本次查询传变量](#本次查询传变量) · [表达式](#字段与参数表达式) · [变量速查](#变量速查) |
-| 操作 JSON 字段 | [查子字段和数组](#从-json-字段查询和取值) · [分组统计](#按-json-子字段统计) · [带版本更新](#修改-json-并检查版本) |
+| 操作 JSON 字段 | [全部场景速查](#json-场景速查) · [查子字段和数组](#从-json-字段查询和取值) · [分组统计](#按-json-子字段统计) · [带版本更新](#修改-json-并检查版本) |
 | 新增、修改、删除 | [按条件更新 JSON](#按条件更新) · [安全查询与写入](#安全查询与写入) · [新增及事务](#多次读写一起提交) |
 | 防止重复加款，按旧版本改金额 | [乐观锁与增量更新](#乐观锁与增量更新) |
 | 跨表筛选和汇总 | [多表明细](#多表明细) · [多表分组报表](#多表分组报表) · [变量组合查询](#变量组合查询) |
@@ -881,6 +881,77 @@ var rows = dao.selectFrom(Material.class, "m")
 
 start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。还可对照基准中的 `u15_namedValuesAndTrustedColumnReplacement`，固定的列名进入查询文本，含单引号的姓名仍作为参数绑定。线程和全局默认值的隔离见[变量速查](#变量速查)。
 
+## JSON 场景速查
+
+**第一次使用，先看三件事。** `value` 写实体属性名，`jsonPath` 写该列内部的位置，Java 字段提供筛选值或接收结果。例如 `@Eq(value = "profile", jsonPath = "$.city") String city;` 表示用传入的 city 筛选 profile 里的城市。只改城市时把 Eq 换成 Update，再给请求加上必填主键。
+
+| 你想做什么 | 推荐从这里开始 |
+|---|---|
+| 实体保存对象、列表，新增一条记录，读取整列 | [映射与新增](#映射与新增) |
+| 查嵌套对象、数组下标、特殊键名 | [路径怎么写](#路径怎么写) |
+| 用注解组合城市、标签和普通字段 | [子字段查询](#从-json-字段查询和取值) |
+| 比大小、查区间、排除某个值、匹配文字 | [比较与文本搜索](#比较与文本搜索) |
+| 查任一标签、全部标签、排除标签、对象数组里的属性 | [数组多选](#数组多选) |
+| 区分缺键、JSON null、空数组和 SQL NULL | [空值怎么查](#空值怎么查) |
+| 只返回一个值、一个对象或一段数组，分页展示 | [选择返回内容](#选择返回内容) |
+| 把普通列拼成 JSON，或将多行汇总成一个数组或对象 | [构造和聚合 JSON](#构造和聚合-json) |
+| 按 JSON 属性分组、求和、取极值、条件统计 | [统计子字段](#按-json-子字段统计) |
+| 关联表里的 JSON、排序、动态参数、子查询 | [和其他查询条件组合](#和其他查询条件组合) |
+| 一次改多个路径、保留其他键、只插入或只替换 | [局部修改怎么选](#局部修改怎么选) |
+| 补丁合并、删除键、清空整列 | [合并对象和删除键](#合并对象和删除键) |
+| 追加事件、按下标插入、避免重复追加 | [修改数组](#修改数组)和[乐观锁](#乐观锁与增量更新) |
+| 同一输入同时比较旧值并写入另一个 JSON 字段 | [跨字段更新](#按条件更新) |
+| 按 JSON 条件修改普通列、删除整行、限制数据范围 | [按 JSON 条件写入](#按-json-条件写入) |
+| 查询不命中、类型错误、方言支持、查看测试 | [排查与验证](#json-排查与验证) |
+
+### 映射与新增
+
+下面以 Java 17、Hibernate 7 和 PostgreSQL 为例。测试中的 Material 用 Map 保存 profile，Purchase 用对象列表保存 events。已有实体只需参考相应字段。数据库列应实际映射为 JSON 类型。
+
+```java
+// 放在实体类中
+@JdbcTypeCode(SqlTypes.JSON)
+Map<String, Object> profile;
+
+@JdbcTypeCode(SqlTypes.JSON)
+List<Map<String, Object>> events;
+```
+
+`@JdbcTypeCode` 来自 `org.hibernate.annotations`，`SqlTypes` 来自 `org.hibernate.type`。业务字段固定时也可以按项目映射使用值对象。测试配置启用了 `spring.jpa.properties.hibernate.query.hql.json_functions_enabled=true`。其他数据库先核对 Hibernate 方言和数据库版本。
+
+```java
+Material m = new Material();
+m.id = 101L; // 使用自动生成主键的实体可省略
+m.tenant = "T1"; // 示例值，实际由服务端提供
+m.enabled = true;
+m.name = "蓝色物料";
+m.profile = Map.of(
+        "city", "广州",
+        "address", Map.of("district", "天河区"),
+        "score", new BigDecimal("12.5"),
+        "active", true,
+        "tags", List.of("VIP", "A"));
+dao.create(m);
+Material saved = dao.selectFrom(Material.class).eq("id", m.id).findUnique(Material.class);
+Object city = saved.profile.get("city");
+```
+
+这里 city 为 `广州`。直接传 Map、List、数值和布尔值，避免把对象先编码成字符串再保存。上面是独立的新增示例。U16～U18 使用各自重置的测试数据，不依赖 101 号记录。
+
+### 路径怎么写
+
+| JSON 内容 | 路径 | 含义 |
+|---|---|---|
+| `{"city":"广州"}` | `$` | 整个文档 |
+| `{"address":{"district":"天河区"}}` | `$.address.district` | 嵌套对象里的区名 |
+| `{"address-line":"天河路"}` | `$."address-line"` | 带连字符的键，Java 中写 `"$.\"address-line\""` |
+| `{"tags":["VIP","A"]}` | `$.tags[0]` | 第一个元素，数组从 0 开始 |
+| `{"tags":["VIP","A"]}` | `$.tags[*]` | 所有标签，供成员匹配 |
+| `[{"action":"PAID"}]` | `$[0].action` | 根数组第一条事件的动作 |
+| `[{"action":"PAID"}]` | `$[*].action` | 根数组各元素的动作 |
+
+路径写固定常量，动态值走参数绑定。例如 `static final String CITY = "$.city";` 可同时用于查询、投影和更新。多表时别名单独写在 domain 中，不要把表名写进路径。路径选择单个位置不代表该位置一定是标量，`$.address` 仍可指向对象。
+
 ## 从 JSON 字段查询和取值
 
 **U16 · 查广州的 VIP 物料。** 假设实体的 profile 已映射到 JSON 列。普通列写字段名，JSON 子字段再加一项 `jsonPath`。下面的数据表示一条记录。
@@ -935,6 +1006,116 @@ var query = dao.selectFrom(Material.class, "m")
 | 只判断 note 键存在，值允许为 JSON null | `jsonExists("profile", "$.note")` |
 | 判断已存文档缺少 note 键 | `jsonNotExists("profile", "$.note")` |
 
+### 比较与文本搜索
+
+下表每个片段都可接在 `dao.selectFrom(Material.class, "m")` 后，再调用 `.count()` 或 `.find(Material.class)`。比较数字时传 Number，比较布尔值时传 true 或 false。不要把前端的所有输入都转成 String。
+
+| 需求 | 调用片段 |
+|---|---|
+| 城市等于广州 | `.jsonEq("profile", "$.city", "广州")` |
+| 城市存在且严格不等于广州 | `.jsonNotEq("profile", "$.city", "广州")` |
+| 排除广州，同时接受缺少城市的文档 | `.jsonNotEqOrNull("profile", "$.city", "广州")` |
+| 大于 10 / 大于等于 10 | `.jsonGt("profile", "$.score", 10)` / `.jsonGte("profile", "$.score", 10)` |
+| 小于 20 / 小于等于 20 | `.jsonLt("profile", "$.score", 20)` / `.jsonLte("profile", "$.score", 20)` |
+| 城市以“广”开头 | `.jsonTextLike("profile", "$.city", "广%")` |
+| 文本不包含“测试” | `.jsonTextNotLike("profile", "$.city", "%测试%")` |
+
+**可选范围**。只有输入了边界才加对应条件。下面查左闭右开区间，10 会被选中，20 不会。
+
+```java
+BigDecimal low = BigDecimal.TEN;
+BigDecimal high = new BigDecimal("20");
+var rows = dao.selectFrom(Material.class, "m")
+        .jsonGte(low != null, "profile", "$.score", low)
+        .jsonLt(high != null, "profile", "$.score", high)
+        .find(Material.class);
+```
+
+U16 中数字 12.5 和字符串 "12.5" 分开匹配。LIKE 中的 `%` 和 `_` 是模式字符。想匹配完整标签请用数组成员查询，避免把 VIP_PLUS 一起选中。
+
+### 数组多选
+
+给定标签 `["VIP","A"]`，以下每个例子独立执行。数组列本身就是根数组时，路径改为 `$[*]`。对象数组可用 `jsonContains("events", "$[*].action", "PAID")` 比较元素中的标量属性。
+
+```java
+// 任一命中。这个片段使用当前运行时的 or/end 写法。
+var any = dao.selectFrom(Material.class)
+        .or()
+            .jsonContains("profile", "$.tags[*]", "VIP")
+            .jsonContains("profile", "$.tags[*]", "VIP_PLUS")
+        .end().orderByAsc("id").find(Material.class);
+
+// 两个都要有。默认 AND，不用额外声明逻辑组。
+var both = dao.selectFrom(Material.class)
+        .jsonContains("profile", "$.tags[*]", "VIP")
+        .jsonContains("profile", "$.tags[*]", "A")
+        .find(Material.class);
+
+// 仅查询已有 tags 路径且不含 VIP 的文档
+var excluded = dao.selectFrom(Material.class)
+        .jsonExists("profile", "$.tags")
+        .jsonNotContains("profile", "$.tags[*]", "VIP")
+        .orderByAsc("id").find(Material.class);
+```
+
+| U16 中的可见记录 | tags | 任一命中 | 两个都要有 | 已有标签列表且不含 VIP |
+|---|---|---|---|---|
+| 1 | `["VIP","A"]` | 是 | 是 | 否 |
+| 2 | `["VIP_PLUS"]` | 是 | 否 | 是 |
+| 3 | `["VIP"]` | 是 | 否 | 否 |
+| 4 | `[]` | 否 | 否 | 是 |
+
+多选输入为空时先确定业务规则，可选筛选跳过，必选范围应拒绝或返回空集。成员比较支持字符串、数值和布尔值，不做整个对象的结构相等比较。
+
+**同一个元素要满足两个条件时**，两次 jsonContains 可能分别命中不同元素。例如一个事件是 PAID、另一个事件的操作人是 U，不能据此断言 U 执行了 PAID。需要在同一个数组元素上应用联合谓词，可使用经过方言验证的 JSON_TABLE 展开或专用查询。
+
+### 空值怎么查
+
+| 已存内容 | `jsonExists("profile", "$.note")` | `jsonNotExists("profile", "$.note")` |
+|---|---|---|
+| `{"note":null}` | 命中 | 不命中 |
+| `{}` | 不命中 | 命中 |
+| `{"note":""}`、`{"note":[]}`、`{"note":{}}` | 命中 | 不命中 |
+| 整列 SQL NULL | 用 `.isNull("profile")` 单独判断 | 不把整列空等同于缺键 |
+
+只要 JSON null、不要缺键时，在 PostgreSQL 原生查询中可以使用 `jsonb_typeof(m.profile -> 'note') = 'null'`。查空数组可用 `m.profile -> 'tags' = '[]'::jsonb`。这两个是 PostgreSQL 专用表达式。不要用 `jsonEq(..., null)` 表示查空，空入参可能被默认过滤。
+
+### 选择返回内容
+
+| 列表页需要什么 | 调用片段 | 返回内容 |
+|---|---|---|
+| 完整文档 | `.jsonSelect("profile", "$", "document")` | JSON 文本 |
+| 路径类型不固定 | `.jsonSelect("profile", "$.city", "city")` | 标量优先，结构回退到 JSON 文本 |
+| 只取一个标量 | `.jsonValueSelect("profile", "$.city", "city")` | 城市名称 |
+| 指定数值类型 | `.jsonValueSelect("profile", "$.score", "score", "returning BigDecimal(38,12)")` | 由 Hibernate 和数据库转换为数值 |
+| 对象或数组 | `.jsonQuerySelect("profile", "$.tags", "tags")` | 如 `["VIP","A"]` |
+| 事件列表第一项 | `.jsonValueSelect("events", "$[0].action", "firstAction")` | 第一个动作，查询目标为 Purchase |
+
+只取一列时可直接用 `.findOne(String.class)` 等匹配的返回类型。多列一起返回时，别名要与结果 DTO 属性一致。要拿到确定的一行，先指定唯一条件。实体提供 getter 时也可写 `.jsonEq(Material::getProfile, "$.city", "广州")`，与字符串字段名写法等价。
+
+```java
+var page = dao.selectFrom(Material.class, "m")
+        .jsonExists("profile", "$.city")
+        .orderByAsc("id")
+        .findPaging(MaterialItem.class, new SimplePaging()
+                .setPageSize(2).setPageIndex(2).setRequireTotals(true));
+```
+
+U16 有 4 条可见记录带城市。第二页的两条记录都返回上海。分页前在数据库里筛选，列表只取所需字段。
+
+### 构造和聚合 JSON
+
+普通关系表的列也可以组装成 JSON。下面四个片段分别用于每行生成对象、每行生成数组、多行合成数组、多行合成键值对象。
+
+| 任务 | 接在 `dao.selectFrom(Material.class, "m")` 后的写法 |
+|---|---|
+| 把名称和编码拼成对象 | `.jsonObjectSelect("item", "'name' value m.name", "'code' value m.code")` |
+| 把两个值拼成数组 | `.jsonArraySelect("pair", "m.name", "m.code")` |
+| 多行编码汇总为数组 | `.jsonArrayAggSelect("m.code", "codes")` |
+| 按唯一 ID 汇总名称 | `.jsonObjectAggSelect("cast(m.id as String)", "m.name", "byId")` |
+
+例如 1 号物料的对象投影为 `{"name":"blue","code":"x"}`。多行聚合时要使用稳定、唯一、非空的对象键。未约定数组排序时不依赖返回顺序。以上参数中的字段和函数片段由服务端固定，用户输入仍通过条件参数传入。
+
 ## 按 JSON 子字段统计
 
 **U17 · 按城市分组，区分总记录数和有评分的记录数。** 保留没有评分的记录，平均分仅计算有分值的行。
@@ -962,6 +1143,55 @@ var page = dao.selectFrom(Material.class, "m")
 | 上海 | 2 | 1 | 30 | 30 | 30 | 30 |
 
 分页总数为 2 个城市。SUM 和 AVG 读取数值，MIN 和 MAX 按结果属性的声明类型选择数值或文本比较。数值路径在 Hibernate 查询中使用 `BigDecimal(38,12)`，超过 12 位小数或 26 位整数的业务需单独验证精度和范围。路径必须定位到单值，不要拿数组通配路径直接求和。只统计某种状态时，仍可在该指标上使用 [whenExpr](#条件报表)。
+
+### 和其他查询条件组合
+
+**多表筛选。** 假设物料 m 已关联负责人 u，二者都有 profile。复用[多表明细](#多表明细)的关联声明，把目标别名写在每个操作上。要保留没有负责人的物料时，先确定条件应放在 ON 还是 WHERE，WHERE 中要求 u 的城市匹配会排除没有负责人的行。
+
+```java
+@Eq(value = "profile", domain = "m", jsonPath = "$.city")
+String materialCity;
+
+@Eq(value = "profile", domain = "u", jsonPath = "$.city")
+String ownerCity;
+
+@Select(value = "profile", domain = "u", jsonPath = "$.address.district")
+String ownerDistrict;
+```
+
+**动态条件和指标。** 临时给已有查询补一个条件，用 `.appendByQueryObj(req).jsonGte("profile", "$.score", minScore)`。只想改变某个统计指标的范围时，把条件放在该指标内。例如下面只汇总启用物料的评分，未启用物料仍参与同一张报表的普通计数。
+
+```java
+@Count Long totalRows;
+
+@Sum(value = "profile", jsonPath = "$.score", whenExpr = "m.enabled = true")
+BigDecimal enabledScore;
+```
+
+**按评分排序。** 在 Hibernate 查询中把评分作为数值提取，再用 id 处理同分记录。按文本排序时，12 和 7 的顺序可能与数值排序不同。
+
+```java
+String score = JsonExprSupport.jsonValueExpr("m.profile", "$.score", "returning BigDecimal(38,12)");
+var ranked = dao.selectFrom(Material.class, "m")
+        .jsonExists("profile", "$.score")
+        .orderByStatement(OrderBy.Type.Desc, score)
+        .orderByAsc("id")
+        .limit(0, 20)
+        .find(Material.class);
+```
+
+**子查询。** 例如只查有 VIP 物料的制作组织。这里的 Organization 和 Material 沿用上面的测试实体。子查询用明确的关联键和租户条件，`tag` 来自 DAO 上下文。参数类型为字符串，不用自行添加 JSON 引号。
+
+```java
+String member = JsonExprSupport.jsonArrayContainsExpr("m.profile", "$.tags[*]", ":tag", false);
+var organizations = dao.selectFrom(Organization.class, "g")
+        .setContext(Map.of("tag", "VIP"))
+        .exists("select m.id from " + Material.class.getName()
+                + " m where m.prodOrg = g.code and m.tenant = g.tenant and " + member)
+        .find(Organization.class);
+```
+
+以上是组合示例，`JsonExprSupport` 位于 `com.levin.commons.dao.support`。它生成表达式片段。需要把数组展开成行时可参考 `jsonTableExpr`，其他数据库专有函数可参考 `jsonFunctionExpr`。这些片段的列定义、函数名和路径应由服务端控制，是否可执行取决于具体 Hibernate 与数据库版本。
 
 ## 修改 JSON 并检查版本
 
@@ -1005,6 +1235,122 @@ int changed = dao.updateTo(Purchase.class, "o")
 以金额 20、版本 7 为起点，第一次增加 5.25 后版本为 8，事件数组只有一个对象。再提交版本 7，影响行数为 0，金额和事件均不变。更新路径必须明确，`$.tags[*]` 这类多值路径会在构建时拒绝。
 
 **4.4 迁移提示。** 6.0 分支已在 PostgreSQL 上验证以上行为。通用 JSON 投影优先返回标量，依赖额外引号的旧代码应移除重复解码。普通字符串写入路径时不会被当成已编码文档；要保存对象或数组请传 Map、DTO 或 List。其他方言按实际 Hibernate 支持验证。
+
+### 局部修改怎么选
+
+假定每一行都从同一个 profile 开始，内容为 `{"city":"广州","tags":["VIP"]}`。表中省略了开头的 `dao.updateTo(Material.class)` 和结尾的 `.eq("id", id).uniqueUpdate()`。
+
+| 想做什么 | 调用片段 | 预期变化 |
+|---|---|---|
+| 城市有值就改，没有就添加 | `.jsonSet("profile", "$.city", "上海")` | city 变为上海 |
+| 只给缺少城市的文档补默认值 | `.jsonInsert("profile", "$.city", "上海")` | 已有 city，保留广州 |
+| 只在已经有备注时替换 | `.jsonReplace("profile", "$.note", "已复核")` | 没有 note，不新增 |
+| 新增一个嵌套对象 | `.jsonSet("profile", "$.address", Map.of("district", "天河区"))` | address 是对象 |
+| 替换整份标签列表 | `.jsonSet("profile", "$.tags", List.of("A","B"))` | 原 VIP 被替换 |
+| 只修改第一个标签 | `.jsonSet("profile", "$.tags[0]", "A")` | 原位置变为 A |
+| 只有用户明确提交才修改 | `.jsonSet(submitted, "profile", "$.city", city)` | submitted 为 false 时不加入这项赋值 |
+
+**同一请求连续修改多个位置。** 先创建 address，再写 address.district，最后删除旧字段。每一步都读取上一步的结果，框架对 profile 生成一次赋值。
+
+```java
+dao.updateTo(Material.class)
+        .jsonInsert("profile", "$.address", Map.of())
+        .jsonSet("profile", "$.address.district", "天河区")
+        .jsonRemove("profile", "$.oldDistrict")
+        .eq("id", id)
+        .uniqueUpdate();
+```
+
+以上假设 profile 是已存在的对象，address 缺失或已经是对象。若整列是 SQL NULL，先在创建时初始化为 `{}`，或在独立更新中显式写入初始文档。不要在同一语句里同时整列赋值和局部改写。仅在输入全部可信且确实要替换完整文档时才采用整列写入。若所有赋值都被跳过，应在调用更新前返回或报告没有修改内容。
+
+### 合并对象和删除键
+
+有多个对象属性要一起变更时，可用 `jsonMergePatch`。例如原文档是 `{"city":"广州","settings":{"sms":true,"mail":true},"tags":["A"]}`。
+
+```java
+Map<String, Object> patch = new LinkedHashMap<>();
+patch.put("settings", Map.of("sms", false));
+patch.put("tags", List.of("B", "C"));
+patch.put("city", null);
+dao.updateTo(Material.class).jsonMergePatch("profile", patch)
+        .eq("id", id).uniqueUpdate();
+```
+
+按 RFC 7396，补丁中的对象递归合并，数组整体替换，null 表示删除键。预期得到 `{"settings":{"sms":false,"mail":true},"tags":["B","C"]}`。上例用可存 null 的 Map。如果序列化配置会丢弃 null 项，或只需明确删除一个键，直接使用 `jsonRemove` 更稳妥。要保留键并写 JSON null 时使用 `jsonSet`。
+
+```java
+dao.updateTo(Material.class)
+        .jsonRemove("profile", "$.city")
+        .jsonRemove("profile", "$.settings.mail")
+        .eq("id", id).uniqueUpdate();
+```
+
+也有 `jsonRemove("profile", "$.city", "$.settings.mail")` 多路径重载，需核对底层函数是否接受多个路径。删除数组元素时下标会移动，按原位置删除多项应从较大的下标开始。
+
+### 修改数组
+
+**追加一个事件对象。** Purchase.events 是根数组。DTO 写法适合固定的业务动作。以下仅演示追加，有并发冲突要求时一并加入 [U12 的旧版本条件](#乐观锁与增量更新)。
+
+```java
+@TargetOption(entityClass = Purchase.class, alias = "o")
+class AppendEvent {
+    @Eq(require = true) Long id;
+    @Update(value = "events", incrementMode = true, require = true)
+    Map<String, Object> event;
+}
+
+AppendEvent req = new AppendEvent();
+req.id = 1L;
+req.event = Map.of("action", "PAID", "step", 1);
+dao.uniqueUpdateByQueryObj(req);
+```
+
+| 改动位置 | 链式写法 | 结果 |
+|---|---|---|
+| 根数组尾部 | `.jsonArrayAppend("events", Map.of("step", 2))` | 在尾部加入一个对象 |
+| 根数组首位 | `.jsonArrayInsert("events", "$[0]", Map.of("step", 0))` | 新元素插入首位，原元素后移 |
+| 嵌套数组 | `.jsonArrayAppend("profile", "$.events", Map.of("step", 2))` | 在已存在的 events 数组尾部追加 |
+| 数组里某个对象的属性 | `.jsonSet("events", "$[0].action", "DONE")` | 修改第一项，其他元素不变 |
+
+追加时指向数组本身，插入时指向具体下标。不要写 `$[*]`。传一个 Map 或 DTO 代表一个事件，传 List 给追加方法会展开成员，想把 List 存成一个完整数组时用 jsonSet。根数组为空列时框架使用空数组参与追加，不能据此推断嵌套父对象会自动创建。
+
+### 按 JSON 条件写入
+
+**根据子字段修改普通列。** 下面只停用指定物料，且要求 profile.active 为布尔值 false。缺少该键或值为字符串 "false" 时不能当成同一个业务状态。
+
+```java
+boolean changed = dao.updateTo(Material.class)
+        .set("enabled", false)
+        .eq("id", id)
+        .jsonEq("profile", "$.active", false)
+        .singleUpdate();
+```
+
+**区分删除键和删除记录。** 只移除文档内的键使用 jsonRemove。确实要删除整条草稿记录时，才使用下面的入口，并保留主键和数据范围限制。
+
+```java
+boolean removed = dao.deleteFrom(Material.class)
+        .eq("id", id)
+        .jsonEq("profile", "$.state", "DRAFT")
+        .singleDelete();
+```
+
+**数组用于数据权限时**，普通 jsonContains 只能证明有一个成员匹配。若业务规定所有已存成员都必须获准，请使用[受信 JSON 字符串列表范围](../manual.md#受信的枚举记录范围mandatorycondition)的专用策略。该能力要求显式标记的 JSON 列和受信提供器，不能直接套用到任意嵌套数组。字段可见性还需由接入层处理。
+
+### JSON 排查与验证
+
+| 现象 | 先检查什么 |
+|---|---|
+| 收不到预计的筛选条件 | 输入是否为空、condition 是否启用、是否使用了错误的 domain 或字段名 |
+| VIP 同时命中 VIP_PLUS | 是否对整段 JSON 用了 LIKE。改用带 `[*]` 的元素匹配 |
+| 看得见某个值却匹配不到 | 检查真实类型是数字、布尔还是字符串，检查是否多包了一层 JSON 引号 |
+| 返回值是带转义的对象字符串 | 写入时是否提前序列化。传 Map、DTO 或 List，并区分标量与文档投影 |
+| 执行了更新但路径没有变化 | 检查原列、父路径、数组下标和 insert / replace 的适用条件。命中行数不等于键一定变化 |
+| 评分平均值异常 | 核对参与统计的是总行数还是非空评分数，检查路径对应的数值类型及精度 |
+| 路径被拒绝 | 使用以 `$` 开始的路径，避免单引号。局部写入和标量统计不接受通配、范围、过滤或递归多值路径 |
+| 换数据库后函数报错 | 先核对实际 JSON 列映射、Hibernate JSON 函数开关和方言，再运行该库的最小用例 |
+
+**验证范围。** [GuideJsonTest](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideJsonTest.java) 覆盖 U16～U18，包含类型、聚合、分页、版本冲突和空值。[DaoJsonExamplesTest](../simple-dao-examples/src/test/java/com/levin/commons/dao/DaoJsonExamplesTest.java) 覆盖 PostgreSQL 的 JSON 查询、投影、构造、更新及重载。[GuideAdvancedBaselineTest](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideAdvancedBaselineTest.java) 覆盖版本条件下追加事件。[MandatoryScopeExamplesTest](../simple-dao-examples/src/test/java/com/levin/commons/dao/MandatoryScopeExamplesTest.java) 覆盖受信数组范围。多表、排序、子查询、补丁删除和嵌套数组等组合示例用于说明写法，未逐项在所有方言上验证。
 
 ## 运行手册基准测试
 
