@@ -67,6 +67,8 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * Created by echo on 2015/11/17.
  */
@@ -143,28 +145,40 @@ public class DaoExamplesTest extends DaoExamplesTestSupport {
     @Test
     public void testDtoInject() {
 
+        String state = UUID.randomUUID().toString();
+        List<Integer> original = List.of(12, 2, 3, 4, 55, 99);
         Task task = dao.create(new CreateTask()
                 .setName("测试任务")
                 .setArea("福州")
-                .setState("新状态")
-                .setActions(Arrays.asList(12, 2, 3, 4, 55, 99))
-        );
-
-        Assert.hasText(task.getActions(), "字段转换错误1");
+                .setState(state)
+                .setActions(original));
+        assertEquals("[12,2,3,4,55,99]", task.getActions());
 
         TaskInfo one = dao.selectFrom(Task.class)
                 .eq(E_Task.id, task.getId())
                 .findOne(TaskInfo.class);
+        assertEquals(original, one.getActions());
 
-        Assert.notEmpty(one.getActions(), "字段转换错误2");
+        // 固定命中刚创建的任务，避免未设置 actions 的其他记录绕过集合转换。
+        QueryTaskReq query = new QueryTaskReq().setId(task.getId());
+        TaskInfo update = dao.findOneByQueryObj(query);
+        assertEquals(original, update.getActions());
+        List<Integer> changed = List.of(99, 12, 99);
+        update.setActions(changed).setArea("厦门");
+        assertEquals(1, dao.updateByQueryObj(update));
 
-        one = dao.findOneByQueryObj(new QueryTaskReq());
+        String stored = dao.selectFrom(Task.class).select(E_Task.actions)
+                .eq(E_Task.id, task.getId()).findOne(String.class);
+        assertEquals("[99,12,99]", stored);
+        TaskInfo saved = dao.findOneByQueryObj(query);
+        assertEquals(changed, saved.getActions());
+        assertEquals("厦门", saved.getArea());
+        assertEquals(state, saved.getState());
 
-
-        int i = dao.updateByQueryObj(one);
-
-        System.out.println(one);
-
+        dao.updateTo(Task.class).set(E_Task.actions, "12,2,3,4,55,99")
+                .eq(E_Task.id, task.getId()).update();
+        TaskInfo legacy = dao.findOneByQueryObj(query);
+        assertEquals(original, legacy.getActions());
     }
 
     @Test

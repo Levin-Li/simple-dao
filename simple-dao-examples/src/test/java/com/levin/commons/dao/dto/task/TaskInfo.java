@@ -4,9 +4,9 @@ import com.levin.commons.dao.TargetOption;
 import com.levin.commons.dao.annotation.Eq;
 import com.levin.commons.dao.annotation.update.Update;
 import com.levin.commons.dao.domain.Task;
+import com.levin.commons.dao.domain.TaskActionsConverter;
 import com.levin.commons.service.domain.Desc;
 import com.levin.commons.service.domain.InjectVar;
-import com.levin.commons.service.support.DefaultJsonConverter;
 import jakarta.persistence.Column;
 import lombok.Data;
 import lombok.experimental.Accessors;
@@ -30,7 +30,7 @@ public class TaskInfo {
     String area;
 
     @Desc("参与者列表，Json List")
-    @InjectVar(converter = DefaultJsonConverter.class, expectBaseType = CharSequence.class, isRequired = "false")
+    @InjectVar(domain = {"default", "dao"}, converter = TaskActionsConverter.class,
+            expectBaseType = String.class, isRequired = "false")
     List<Integer> actions;
-
 }

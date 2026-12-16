@@ -3,12 +3,12 @@ package com.levin.commons.dao.domain;
 import com.levin.commons.dao.domain.support.AbstractNamedEntityObject;
 import com.levin.commons.service.domain.Desc;
 import com.levin.commons.service.domain.InjectVar;
-import com.levin.commons.service.support.DefaultJsonConverter;
 import lombok.Data;
 import lombok.experimental.Accessors;
 import lombok.experimental.FieldNameConstants;
 
 import jakarta.persistence.*;
+import java.util.List;
 
 /**
  * Created by echo on 2015/11/17.
@@ -50,7 +50,8 @@ public class Task
     String description;
 
     @Desc("参与者列表，Json List")
-    @InjectVar(converter = DefaultJsonConverter.class)
+    @InjectVar(domain = {"default", "dao"}, converter = TaskActionsConverter.class,
+            expectBaseType = List.class, expectGenericTypes = Integer.class, isRequired = "false")
     @Column(columnDefinition = "text")
     String actions;
 
