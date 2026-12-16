@@ -3,6 +3,8 @@ package com.levin.commons.dao.codegen.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.alibaba.fastjson2.JSON;
+import com.levin.commons.dao.domain.NamedObject;
+import com.levin.commons.service.domain.Identifiable;
 import com.levin.commons.rbac.ConfidentialLevel;
 import com.levin.commons.rbac.RbacDataAttrGroup;
 import com.levin.commons.rbac.RbacDataAttrGroupMetadata;
@@ -87,6 +89,27 @@ public class ClassModel {
                 annotations.add("@" + annotation.annotationType().getSimpleName());
             }
         }
+    }
+
+    public boolean supportsNameOrIdSearch() {
+        if (!NamedObject.class.isAssignableFrom(entityType)
+                || !Identifiable.class.isAssignableFrom(entityType)
+                || ReflectionUtils.findField(entityType, "containsNameOrIdList") != null) {
+            return false;
+        }
+        List<FieldModel> keys = fieldModels.stream().filter(FieldModel::isPk).toList();
+        if (keys.size() != 1 || "name".equals(keys.get(0).getName())) {
+            return false;
+        }
+        Class<?> keyType = org.springframework.util.ClassUtils.resolvePrimitiveIfNecessary(keys.get(0).getType());
+        return (keyType == String.class || Number.class.isAssignableFrom(keyType))
+                && fieldModels.stream().anyMatch(f -> "name".equals(f.getName()) && f.getType() == String.class);
+    }
+
+    public Set<String> nameOrIdRbacAnnotations(String key) {
+        Set<String> groups = new LinkedHashSet<>(rbacAnnotations("name"));
+        groups.addAll(rbacAnnotations(key));
+        return groups;
     }
 
     /** Emits normalized source groups, independent of source availability or copied annotation filters. */

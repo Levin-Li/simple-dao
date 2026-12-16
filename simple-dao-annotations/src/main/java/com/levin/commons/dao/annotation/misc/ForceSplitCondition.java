@@ -8,13 +8,24 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 仅适用于集合或数组参数；在生成查询条件时，强制将其按元素拆解为多个独立条件。
+ * 强制将数组或 Iterable 查询参数逐项拆成独立条件。仅当默认处理会把多个候选值
+ * 作为一个整体，而查询需要每个值分别匹配时使用。
  * <p>
- * 此注解在条件参数处理中的优先级最高，会先于原子类型标记和操作符自身的集合参数规则生效。
- * <p>
- * 标量字段不应声明此注解，代码生成器也不会为标量字段生成此注解。
- * <p>
- * 此注解仅影响当前字段的查询条件参数处理，不改变实体字段的持久化映射，也不影响更新时的整体 JSON 绑定。
+ * 例如，实体的 roleList 是按 JSON 整体映射的集合。传入 ["admin", "editor"]
+ * 时，以下写法分别检查两个角色，任意一个存在即可匹配：
+ * <pre>{@code
+ * @OR(autoClose = true)
+ * @ForceSplitCondition
+ * @Eq(value = "roleList", jsonPath = "$[*]")
+ * List<String> roles;
+ * }</pre>
+ * 拆分优先于原子值标记和操作符自身的集合处理规则。条件之间的逻辑关系由
+ * {@code @OR} 等逻辑注解决定。未指定分组时沿用所在条件组的逻辑。
+ * <ul>
+ *   <li>普通字符串属性上的 {@code @Contains} 默认会逐项处理列表，无需加此注解。</li>
+ *   <li>需要一个完整参数组的 {@code @In}、{@code @NotIn}、{@code @Between} 通常应保留默认行为。</li>
+ *   <li>不拆分逗号分隔的字符串，不改变实体映射和 {@code @Update} 的整体赋值。</li>
+ * </ul>
  */
 @Target({ElementType.FIELD, ElementType.METHOD, ElementType.PARAMETER})
 @Retention(RetentionPolicy.RUNTIME)
@@ -23,7 +34,9 @@ import java.lang.annotation.Target;
 public @interface ForceSplitCondition {
 
     /**
-     * 描述信息。
+     * 描述强制拆分的原因。
+     *
+     * @return 当前字段强制拆分条件的用途说明
      */
     String desc() default "强制拆解集合查询条件";
 }

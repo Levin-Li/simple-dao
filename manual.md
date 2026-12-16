@@ -404,6 +404,47 @@ avg(score) as avgScore
 - 多表查询要同时写 `domain`，避免字段名落到主表上。
 - 不建议把复杂 SQL 都塞进 `value`，能用字段名和注解表达时优先用字段名。
 
+<a id="force-split-condition"></a>
+
+#### 什么时候使用 `@ForceSplitCondition`？
+
+先看实体属性和操作符默认如何处理集合。只有默认会把多个候选值作为整体处理，而你希望每个值单独生成条件时，才需要强制拆分。
+
+| 查询目标 | 参数与默认行为 | 建议 |
+| --- | --- | --- |
+| 普通字符串 `name` | `@Contains` 收到列表或数组会逐项生成 `LIKE` | 无需强制拆分。任一关键词命中时加 `@OR(autoClose = true)` |
+| 映射为 JSON 的集合 `roleList`，例如标注了 `@JdbcTypeCode(SqlTypes.JSON)` | DAO 默认可能将整个列表绑定为一个值 | 在 `$[*]` 上逐个匹配候选值时加 `@ForceSplitCondition` |
+| `@In`、`@NotIn`、`@Between` | 操作符本身需要一组值 | 保持默认行为，强制拆分会打断操作符的参数组合 |
+
+**普通字符串字段**。查询名称包含“苹果”或“梨”的记录，只需这样写：
+
+```java
+@OR(autoClose = true)
+@Contains("name")
+List<String> keywords;
+```
+
+传入 `List.of("苹果", "梨")` 时，默认就能得到两个 `LIKE` 条件。加上 `@ForceSplitCondition` 也不会增加条件数量。
+
+**按整体映射的 JSON 集合字段**。数据库中保存的是角色数组，查询者提交 `List.of("admin", "editor")`，希望命中任意一个角色：
+
+```java
+@OR(autoClose = true)
+@ForceSplitCondition
+@Eq(value = "roleList", jsonPath = "$[*]")
+List<String> roles;
+```
+
+在实体的 `roleList` 标注了 `@JdbcTypeCode(SqlTypes.JSON)` 的前提下，同一组输入的区别如下：
+
+| 写法 | 生成的条件 | 参数 |
+| --- | --- | --- |
+| 只加 `@OR` | 一个 `json_exists(...)`，不会逐个比较角色 | 整个列表 |
+| 只加 `@ForceSplitCondition` | 两个 `json_exists(...)`，默认顶层用 AND 连接，要求两个角色都有 | 分别绑定 `admin` 和 `editor` |
+| 两者都加 | 两个 `json_exists(...)` 用 OR 连接，任一角色存在即可 | 分别绑定 `admin` 和 `editor` |
+
+`@ForceSplitCondition` 只管拆分，拆分后的条件沿用所在组的逻辑。`@OR(autoClose = true)` 将 OR 限定在当前字段内。换成 `@Contains` 可以对数组元素做模糊匹配。强制拆分不会切分逗号分隔的字符串，也不会改变 `@Update` 对集合的整体赋值。
+
 ### 4.5 `condition` 控制注解是否生效
 
 多数注解都有 `condition` 属性，表达式返回 `true` 时才生效：
@@ -567,6 +608,36 @@ List<User> users = dao.findByQueryObj(
 from User u
 where u.name like ? and u.state in (?, ?)
 ```
+
+#### 按名称或 ID 搜索多个关键词
+
+当实体同时实现 `NamedObject` 和 `Identifiable`，且字符串属性 `name` 与唯一的字符串或数字主键是不同字段时，查询模板会在 `QueryXxxReq` 中生成 `List<String> containsNameOrIdList`。名称或主键已由逻辑分组管理、实体已有同名字段时会跳过生成。
+
+```java
+QueryMaterialReq req = new QueryMaterialReq()
+        .setContainsNameOrIdList(List.of("测试", "203"))
+        .setEnabled(true);
+```
+
+这会查出已启用且名称或 ID 包含“测试”或“203”的记录。例如名称为“测试材料”或 ID 为 `12034` 的记录都能匹配。空列表不增加该条件。只搜一个关键词也传列表，例如 `List.of("203")`。
+
+字符串主键的生成代码如下，两个标量属性都能自动拆分关键词：
+
+```java
+@Schema(title = "名称或ID", description = "多个名称或ID模糊匹配")
+@OR(autoClose = true)
+@Contains(E_Material.name)
+@Contains(E_Material.id)
+List<String> containsNameOrIdList;
+```
+
+数字主键使用 Jakarta Persistence 3.2 标准 JPQL 的 `CAST` 将 ID 转为文本。主键为 `id` 时，第二个 `@Contains` 会生成：
+
+```java
+@Contains("cast(" + E_Material.ALIAS_P + E_Material.id + " as String)")
+```
+
+Hibernate 按数据库方言生成 SQL。例如 PostgreSQL 使用 `cast(... as varchar)`，MySQL 使用 `cast(... as char)`。关键词仍按字符串绑定，`"0203"` 不会变成 `"203"`。已知完整 ID 时，优先使用原有的 `idList` 精确匹配。
 
 ### 5.4 查询单条或唯一记录
 
@@ -3818,7 +3889,7 @@ List<User> admins = dao.findByQueryObj(
 
 含义：在 `roleList` JSON 数组中匹配包含 `admin` 的元素。
 
-`@Eq(value = "roleList", jsonPath = "$[*]")` 同样按数组元素精确相等匹配，参数使用普通字符串，不需要自行编码成 JSON。对于多选条件，可配合 `@ForceSplitCondition` 和 `@OR(autoClose = true)`；多个候选值命中任意一个即匹配。该规则适用于注解路径中的 `[*]`，不改变 `@Eq` 的普通字段比较。
+`@Eq(value = "roleList", jsonPath = "$[*]")` 同样按数组元素精确相等匹配，参数使用普通字符串，不需要自行编码成 JSON。对于多选条件，可配合 [`@ForceSplitCondition`](#force-split-condition) 和 `@OR(autoClose = true)`；多个候选值命中任意一个即匹配。该规则适用于注解路径中的 `[*]`，不改变 `@Eq` 的普通字段比较。
 
 ### 15.2 JSON 字段存在性查询
 
