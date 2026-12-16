@@ -1,5 +1,7 @@
 # Simple DAO 6.0 用户手册（设计第一稿）
 
+**6.0.0 环境要求**　构建和运行均需 JDK 25 或更高版本。Maven 使用 `--release 25` 编译，无需启用预览功能。
+
 > **设计预览，尚未发布。** 本页用示例约定 6.0 的用法。当前 4.x 项目请使用[快速接入](../quickstart.md)和[现行手册](../manual.md)。尤其不要把 6.0 的裸 `@OR` 直接复制到 4.x，它在旧版会影响后续字段。
 
 **想看真实结果？** [运行手册基准测试](#运行手册基准测试)。U1～U18 都有数据库用例。沿用 4.4 的业务基线，JSON 增强使用 6.0 分支实现。新语法与旧版替代写法的区别见[测试对照表](../openspec/changes/c20261213-1135-simple-dao-6/test-plan.md#手册可执行基线)。
@@ -606,11 +608,34 @@ List<ReportRow> rows = dao.selectFrom(Order.class, "o")
 以下是 6.0 第一稿规则，方便调用方预测最终取值。
 
 1. 框架保留名、内置函数和可信范围由框架管理。试图用普通参数改写这些值应报错。
-2. 普通业务变量先取本次显式传值，再取 `@CtxVar` 导出值，再取当前 DTO 同名属性，最后取线程与全局默认值。要准确读取原字段，明确写 `#_query.threshold` 或 `#_this.threshold`。普通 DTO 的隐式字段绑定仍取该字段，不因同名变量改变。
+2. 普通业务变量先取本次显式传值，再取 `@CtxVar` 导出值，再取当前 DTO 同名属性，最后取允许的全局配置默认值。默认不读取线程变量。要准确读取原字段，明确写 `#_query.threshold` 或 `#_this.threshold`。普通 DTO 的隐式字段绑定仍取该字段，不因同名变量改变。
 3. 对同一个键重复调用 `withCtxVar` 时，使用最后一次显式值。两个不同来源的注解同名导出时报冲突，不能靠字段排列决定。旧版 `forceOverride` 的默认覆盖行为需在迁移时逐项检查。
 4. 已显式提供 null 不继续回退。启用的必需比较值缺失或为 null 时报告变量名和使用位置。可选比较通过 condition 明确跳过，判断数据库空值用 IsNull。缺失的可选开关用 `#showAmount == true`，未提供时不启用。
 5. 本次操作的列表、COUNT、预检查和实际写入共用同一份已绑定值。子查询可读取外层显式传值，自己的变量不回写外层。新建构建器后不继承上次临时值。
-6. 旧版线程上下文适合请求级公共值，全局上下文只放稳定配置。保留[严格作用域](严格表达式求值作用域.md)，启用后排除线程、全局和 Bean 解析，保留显式传值、请求对象、允许的导出及内置函数。权限判断始终使用可信策略。
+6. 受信身份由请求入口统一绑定，DAO 自动读取。异步任务只传所需值，在任务内新建查询，不复制整份线程上下文。迁移旧系统时，如确需读取线程变量，在接入层显式提取指定值，再通过 `setContext` 或 `withCtxVar` 传入。全局上下文只放稳定配置。保留[严格作用域](严格表达式求值作用域.md)，启用后排除线程、全局和 Bean 解析，保留显式传值、请求对象、允许的导出及内置函数。权限判断始终使用可信策略。
+
+### 当前用户、租户和组织如何自动注入
+
+6.0 设计中，应用在认证成功后统一绑定不可变身份快照。请求内调用 `dao.findByQueryObj(...)` 无需重复传入身份。业务筛选仍用 `@CtxVar` 或 `withCtxVar`，不能改写身份和权限。
+
+以下是接入层示意，`Identity` 由应用定义。绑定键私有，只有受信入口能建立作用域。
+
+```java
+private static final ScopedValue<Identity> CURRENT = ScopedValue.newInstance();
+
+private void onAuthenticated(Identity verifiedIdentity) {
+    ScopedValue.where(CURRENT, verifiedIdentity).run(this::handleRequest);
+}
+
+// DAO 上下文提供器在每次操作开始时调用
+Identity currentIdentity() {
+    return CURRENT.get();
+}
+```
+
+提供器在 `handleRequest()` 内被调用。作用域退出后绑定自动失效，嵌套调用退出后恢复外层身份。需要身份的操作若缺少绑定，必须拒绝执行。
+
+[JDK 25 的 ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) 已是正式 API。普通线程池任务不会自动继承绑定。需要异步执行时，由受信任务入口显式建立作用域。不要将数据库连接或事务放入身份快照。
 
 ## 安全查询与写入
 
@@ -922,7 +947,7 @@ var rows = dao.selectFrom(Material.class, "m")
         .orderByAsc("id").find(Material.class);
 ```
 
-start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。还可对照基准中的 `u15_namedValuesAndTrustedColumnReplacement`，固定的列名进入查询文本，含单引号的姓名仍作为参数绑定。线程和全局默认值的隔离见[变量速查](#变量速查)。
+start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。还可对照基准中的 `u15_namedValuesAndTrustedColumnReplacement`，固定的列名进入查询文本，含单引号的姓名仍作为参数绑定。旧版线程变量迁移与全局配置隔离见[变量速查](#变量速查)。
 
 ## JSON 场景速查
 
@@ -949,7 +974,7 @@ start 保持 1，导出的下界为 2，临时上界为 5，命中 2、3、4。�
 
 ### 映射与新增
 
-下面以 Java 17、Hibernate 7 和 PostgreSQL 为例。测试中的 Material 用 Map 保存 profile，Purchase 用对象列表保存 events。已有实体只需参考相应字段。数据库列应实际映射为 JSON 类型。
+下面以 Java 25、Hibernate 7 和 PostgreSQL 为例。测试中的 Material 用 Map 保存 profile，Purchase 用对象列表保存 events。已有实体只需参考相应字段。数据库列应实际映射为 JSON 类型。
 
 ```java
 // 放在实体类中
@@ -1397,7 +1422,7 @@ boolean removed = dao.deleteFrom(Material.class)
 
 ## 运行手册基准测试
 
-在仓库根目录使用项目的 Maven 和 JDK。需要可连接的 PostgreSQL 测试库，沿用 examples 的 dev 数据源配置。连接账号需能创建临时表，数据库需支持项目使用的 JSON 函数。无需预先准备物料或订单数据。
+在仓库根目录执行 `mvn -v` 确认 Maven 使用 JDK 25 或更高版本。需要可连接的 PostgreSQL 测试库，沿用 examples 的 dev 数据源配置。连接账号需能创建临时表，数据库需支持项目使用的 JSON 函数。无需预先准备物料或订单数据。
 
 ```bash
 mvn -pl simple-dao-examples -am '-Dtest=Guide*Test' -Dsurefire.failIfNoSpecifiedTests=false test -P '!01-跳过测试'
@@ -1418,7 +1443,7 @@ mvn -pl simple-dao-examples -am '-Dtest=Guide*Test' -Dsurefire.failIfNoSpecified
 | 字段级 DaoLogicGroup | 提升为类级具名组或保留为局部组 | 含当前字段变量的条件必须重写，不能直接搬到类上 |
 | fieldFuncs、paramFuncs | fieldExpr、paramExpr 引用 `C.ORIGIN_EXPR` | 动态 Func.condition 逐例审查，不能丢弃启用条件 |
 | Case.When、whenOptions | Case.Branch、value | 简单 CASE 显式写 `column = C.ORIGIN_EXPR`，搜索 CASE 留空 |
-| @CtxVar、setContext、线程与全局变量 | 保留来源，优先在本次操作显式传参 | 检查同名覆盖、forceOverride 和严格作用域，跨对象可明确读主请求 |
+| @CtxVar、setContext、线程与全局变量 | 请求级值显式传递，取消默认线程回退 | 检查同名覆盖、forceOverride 和严格作用域，跨对象可明确读主请求 |
 | safeMode、disableSafeMode、负数限制 | 普通查询有界，明确选择单条或批量写入 | 盘点维护脚本和历史导出入口，强制数据范围始终有效 |
 | 生成请求父类及子类 | 先更新生成规则，再生成、编译并对照范围 | 禁止手改生成文件，保留 4.4 产物作对照 |
 

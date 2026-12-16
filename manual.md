@@ -77,7 +77,7 @@ public class UserQueryService {
 | `simple-dao-examples` | 示例实体、DTO、Repository、测试用例。建议把它当成“可搜索的使用手册”。 |
 | `simple-dao-code-gen-example` | 代码生成插件示例项目。 |
 
-当前根 `pom.xml` 中的关键版本：
+4.3.0 分支根 `pom.xml` 中的关键版本：
 
 ```xml
 <revision>4.3.0-SNAPSHOT</revision>
@@ -85,7 +85,7 @@ public class UserQueryService {
 <maven.compiler.release>17</maven.compiler.release>
 ```
 
-开发时建议使用 JDK 25 执行 Maven；项目会按 `release 17` 生成目标字节码。
+4.x 以 Java 17 为目标字节码版本。切换到 6.0.0 分支后，构建和运行均要求 JDK 25 或更高版本。
 
 ## 3. 快速接入 Spring Boot 项目
 

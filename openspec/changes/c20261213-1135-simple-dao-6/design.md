@@ -75,7 +75,11 @@ List<OrderStats> rows = dao.findByQueryObj(OrderStats.class, req, extra);
 
 fieldCases 和 paramCases 保留有序候选，取第一个启用的 Case。Case.Branch 的 when 和 then 为字符串表达式，按声明顺序匹配。普通 CASE 不引用结构化 When。字段依次解析域、路径、CASE、fieldExpr。参数依次解析来源、类型、CASE、paramExpr。引用 `C.ORIGIN_EXPR` 时放回该步骤输入的字段或参数表达式，重复引用的参数按最终渲染位置绑定。paramExpr 含该常量时可包装 param 或 paramRef，否则作为独立来源。统计 when 或 whenExpr 包裹最终操作数后才聚合。
 
-变量与安全模式的用户行为见[临时传值](../../../docs/simple-dao-6-guide.md#本次查询传变量)和[安全查询与写入](../../../docs/simple-dao-6-guide.md#安全查询与写入)。单变量入口统一为 `withCtxVar`。第一稿按手册约定验证主请求引用、变量优先级与写入上限。常量名及批量上限方法签名在编译样例时复核，内部实现另行设计。
+变量与安全模式的用户行为见[临时传值](../../../docs/simple-dao-6-guide.md#本次查询传变量)和[安全查询与写入](../../../docs/simple-dao-6-guide.md#安全查询与写入)。6.0 默认按 DAO 操作传递上下文。核心查询、计数、子查询、回调和写入不依赖 `ThreadLocal` 传递业务变量或租户身份。受信策略提供身份与授权范围，普通变量不能覆盖。静态缓存不保存请求值。旧系统如有必要，可在接入层显式读取指定变量，转换为本次操作的输入。该约定不改变 Spring 事务和 JPA 的资源管理。
+
+6.0.0 构建与运行的最低版本为 JDK 25，编译固定使用 `--release 25`。接入层使用正式 API `ScopedValue` 绑定不可变身份快照，集合属性也要防止外部修改。认证入口持有私有键，DAO 通过只读 `DaoContextProvider` 在操作开始时读取一次，后续步骤复用操作上下文。作用域绑定不进入公共 API，核心模块不依赖预览特性。普通线程池由可信入口重新绑定，不透明复制上下文。详见[身份自动注入](../../../docs/simple-dao-6-guide.md#当前用户租户和组织如何自动注入)。
+
+单变量入口统一为 `withCtxVar`。第一稿按手册约定验证主请求引用、变量优先级与写入上限。常量名及批量上限方法签名在编译样例时复核，内部实现另行设计。
 
 ### 5. 交付与回退
 

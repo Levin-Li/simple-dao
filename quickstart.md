@@ -1,5 +1,7 @@
 # Simple DAO Quick Start
 
+**6.0.0 环境要求**　构建和运行均需 JDK 25 或更高版本。Maven 使用 `--release 25` 编译，无需启用预览功能。
+
 这份文档面向第一次接入 Simple DAO 的开发者。目标不是讲完所有能力，而是让你在一个 Spring Boot + JPA 项目里快速跑通：
 
 1. 引入依赖。
