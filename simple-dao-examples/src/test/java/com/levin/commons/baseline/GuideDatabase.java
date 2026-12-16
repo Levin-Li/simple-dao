@@ -70,6 +70,20 @@ abstract class GuideDatabase {
         @JdbcTypeCode(SqlTypes.JSON) public Map<String, Object> history;
     }
 
+    @Entity @Table(name = "guide_int_item")
+    public static class IntItem {
+        @Id public Integer id;
+        public String name, tenant;
+        public Boolean enabled;
+    }
+
+    @Entity @Table(name = "guide_text_item")
+    public static class TextItem {
+        @Id public String id;
+        public String name, tenant;
+        public Boolean enabled;
+    }
+
     @Entity @Table(name = "guide_order")
     public static class Purchase {
         @Id public Long id;
@@ -106,6 +120,7 @@ abstract class GuideDatabase {
         new ResourceDatabasePopulator(new ClassPathResource("guide6/fixtures.sql")).execute(source);
         var tenant = MandatoryCondition.ofBranches(List.of(Map.of("tenant", List.of("T1"))));
         MandatoryConditions.setProvider((type, action) -> type == Material.class || type == Purchase.class || type == Organization.class
+                || type == IntItem.class || type == TextItem.class
                 ? tenant : MandatoryCondition.unrestricted());
     }
 

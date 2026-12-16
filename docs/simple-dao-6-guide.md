@@ -42,6 +42,7 @@ String keyword;
 
 | 你接下来要做什么 | 直接看这里 |
 |---|---|
+| 批量输入名称或 ID | [多个名称或ID模糊匹配](#多个名称或id模糊匹配) |
 | 翻页或加筛选 | [分页](#列表查询) · [常见注解](#常见查询先选注解) · [查询优化](#查询慢时先检查什么) |
 | 不改原请求，给另一个页面加条件 | [附加请求与 Java 扩展](#基础查询不够用时) · [嵌套对象](#嵌套对象与回调) |
 | 组合 AND、OR | [跨字段组合](#跨字段组合) · [组织和人员配对](#组织和人员配对) · [一个字段加入多个组](#一个字段加入多个组) |
@@ -72,6 +73,48 @@ PagingData<Material> page = dao.selectFrom(Material.class, "m")
 ```
 
 等价条件为 `(name LIKE '%blue%' OR code LIKE '%blue%') AND enabled = true`。把 enabled 移到第一行不会改变结果。keyword 为空时忽略整个搜索框，enabled 仍有效。
+
+### 多个名称或ID模糊匹配
+
+**U1 · 在一个搜索框输入多个名称或 ID 片段。** 例如输入 `blue` 和 `2`，希望同时找到名称中有 blue 的物料和 ID 中有 2 的物料。只传一个列表，名称和 ID 不用分开填。
+
+```java
+QueryMaterialReq req = new QueryMaterialReq();
+req.setContainsNameOrIdList(List.of("blue", "2"));
+req.setEnabled(true);
+List<Material> rows = dao.findByQueryObj(Material.class, req);
+```
+
+按[示例数据](#示例数据)，名称命中 1、4，ID 命中 2。停用的 5 和其他租户的 7 都不会返回。6 只有编码包含 blue，不参与这次搜索。按 ID 升序、每页两条，第一页为 1、2，第二页为 4，总数为 3。
+
+| 传给 `containsNameOrIdList` 的值 | 在 T1 只查已启用物料时的结果 |
+|---|---|
+| `List.of("blue", "2")` | 1、2、4 |
+| `List.of("blue", "1", "blue")` | 1、4，同一条记录只返回一次 |
+| `List.of()` 或 `null` | 1、2、3、4、6、8，保留启用和租户条件 |
+
+**什么时候有这个字段？** 6.0 沿用 4.3.0 的查询模板约定。实体同时实现 `NamedObject` 和 `Identifiable`，且字符串属性 `name` 与单一字符串或数字主键分开时，完整查询请求提供 `List<String> containsNameOrIdList`。名称就是主键、复合主键、已有同名字段或名称与主键中任一字段由逻辑分组管理时，不额外生成。只搜一个词也传列表。已知完整 ID 时优先用 `idList` 精确查询。
+
+**自己写请求时**，假设实体别名为 `m`、主键为 `Long` 或 `Integer`，字段这样声明：
+
+```java
+@Schema(title = "名称或ID", description = "多个名称或ID模糊匹配")
+@OR
+@Contains("name")
+@Contains("cast(m.id as String)")
+List<String> containsNameOrIdList;
+
+@Eq Boolean enabled;
+```
+
+字符串主键把第二个条件换成 `@Contains("id")`。每个关键词分别匹配名称和 ID，两个词产生四个用 OR 连接的条件，组外仍用 AND。普通标量字段会自动逐项匹配，不需要 `@ForceSplitCondition`。数字 ID 用标准 JPQL `CAST` 转成文本，关键词始终按字符串绑定。
+
+另外两组[基准数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)分别验证了这些情况：
+
+- **Integer** 主键传 `["blue", "203"]` 命中 88 和 12034。单独传 `["0203"]` 无结果，前导零会保留。
+- **String** 主键传 `["blue", "A-12"]` 命中 `B-88` 和 `A-12034-X`。只传 `["2034"]` 也能命中后者。
+
+6.0 设计中字段上的 `@OR` 仅在当前字段内生效。[可执行基准](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java)用手写请求和旧版 `@OR(autoClose = true)` 验证查询结果，模板生成规则留待 6.0 生成器验收。
 
 ### 示例数据
 
@@ -1360,7 +1403,7 @@ boolean removed = dao.deleteFrom(Material.class)
 mvn -pl simple-dao-examples -am '-Dtest=Guide*Test' -Dsurefire.failIfNoSpecifiedTests=false test -P '!01-跳过测试'
 ```
 
-只测乐观锁时使用 `'-Dtest=Guide*Test#u12_*'`。只测条件报表时使用 `'-Dtest=GuideBaselineTest#u07_*'`。只测 JSON 专项用 `-Dtest=GuideJsonTest`。完整运行共 44 项，基础 20 项、进阶 13 项、JSON 10 项、双事务并发 1 项。前三套使用 PostgreSQL 单连接临时表，并发用例使用独立 H2 数据库的两个连接。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
+只测乐观锁时使用 `'-Dtest=Guide*Test#u12_*'`。只测条件报表时使用 `'-Dtest=GuideBaselineTest#u07_*'`。只测 JSON 专项用 `-Dtest=GuideJsonTest`。只测名称或 ID 多值查询用 `'-Dtest=GuideBaselineTest#u01_nameOrId*'`。完整运行共 47 项，基础 23 项、进阶 13 项、JSON 10 项、双事务并发 1 项。前三套使用 PostgreSQL 单连接临时表，并发用例使用独立 H2 数据库的两个连接。日志回滚用例会有意触发非空约束错误，测试会核对 PostgreSQL 错误码 23502，并在新事务中检查结果。
 
 [JSON 测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideJsonTest.java) · [基础测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideBaselineTest.java) · [进阶测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideAdvancedBaselineTest.java) · [并发测试](../simple-dao-examples/src/test/java/com/levin/commons/baseline/GuideOptimisticLockTest.java) · [固定数据](../simple-dao-examples/src/test/resources/guide6/fixtures.sql)
 

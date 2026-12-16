@@ -1,5 +1,13 @@
 -- 每个测试独享当前连接的临时表，允许跨事务验证回滚。禁止清理同名永久表。
 drop table if exists pg_temp.guide_material, pg_temp.guide_order, pg_temp.guide_log, pg_temp.guide_org;
+drop table if exists pg_temp.guide_int_item, pg_temp.guide_text_item;
+create temporary table guide_int_item (id integer primary key, tenant text, enabled boolean, name text);
+insert into guide_int_item values
+ (12034,'T1',true,'other'),(88,'T1',true,'blue'),(203,'T1',false,'blue'),(2039,'T2',true,'blue');
+create temporary table guide_text_item (id text primary key, tenant text, enabled boolean, name text);
+insert into guide_text_item values
+ ('A-12034-X','T1',true,'other'),('B-88','T1',true,'blue'),('A-12','T1',false,'blue'),('A-123','T2',true,'blue');
+
 create temporary table guide_org (id bigint primary key, tenant text, code text, name text);
 insert into guide_org values
  (11,'T1','A','Alpha'),(12,'T1','B','Beta'),(13,'T1','C','Gamma'),

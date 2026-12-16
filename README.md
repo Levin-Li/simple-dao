@@ -1,6 +1,6 @@
 # Simple DAO
 
-**[6.0 用户手册 · 设计第一稿](docs/simple-dao-6-guide.md)** 从两个筛选条件开始，逐步学会多列搜索、分页和查询扩展。6.0 尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
+**[6.0 用户手册 · 设计第一稿](docs/simple-dao-6-guide.md)** 从两个筛选条件开始，逐步学会多列搜索、[多个名称或ID模糊匹配](docs/simple-dao-6-guide.md#多个名称或id模糊匹配)、分页和查询扩展。6.0 尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
 
 **[JSON 场景速查](docs/simple-dao-6-guide.md#json-场景速查)** 覆盖实体映射、数组筛选、空值、报表和乐观锁更新。例如用 `@Eq(value = "profile", jsonPath = "$.city")` 筛选城市。6.0 分支的通用投影优先返回标量，迁移前请检查下游是否重复解码。各场景的[验证范围](docs/simple-dao-6-guide.md#json-排查与验证)见手册。
 

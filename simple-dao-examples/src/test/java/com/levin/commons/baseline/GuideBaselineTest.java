@@ -66,6 +66,64 @@ class GuideBaselineTest extends GuideDatabase {
         assertEquals(6L, materials(req).count());
     }
 
+    static class NumericNameOrIdReq {
+        @OR(autoClose = true)
+        @Contains("name")
+        @Contains("cast(m.id as String)")
+        List<String> containsNameOrIdList;
+
+        @Eq Boolean enabled = true;
+    }
+
+    static class TextNameOrIdReq {
+        @OR(autoClose = true)
+        @Contains("name")
+        @Contains("id")
+        List<String> containsNameOrIdList;
+
+        @Eq Boolean enabled = true;
+    }
+
+    @Test
+    void u01_nameOrIdLongPagingAndEmptyList() {
+        NumericNameOrIdReq req = new NumericNameOrIdReq();
+        req.containsNameOrIdList = List.of("blue", "2");
+        var paging = new SimplePaging().setRequireTotals(true).setPageSize(2);
+        var first = materials(req).findPaging(Material.class, paging);
+        assertEquals(3L, first.getTotals());
+        assertEquals(List.of(1L, 2L), ids(first.getItems()));
+        var last = materials(req).findPaging(Material.class, paging.setPageIndex(2));
+        assertEquals(List.of(4L), ids(last.getItems()));
+        assertFalse(last.hasMore());
+
+        req.containsNameOrIdList = List.of("blue", "1", "blue");
+        assertEquals(List.of(1L, 4L), ids(materials(req).find(Material.class)));
+        req.containsNameOrIdList = List.of();
+        assertEquals(List.of(1L, 2L, 3L, 4L, 6L, 8L), ids(materials(req).find(Material.class)));
+        req.containsNameOrIdList = null;
+        assertEquals(6L, materials(req).count());
+    }
+
+    @Test
+    void u01_nameOrIdIntegerPreservesLeadingZeros() {
+        NumericNameOrIdReq req = new NumericNameOrIdReq();
+        req.containsNameOrIdList = List.of("blue", "203");
+        var rows = dao.selectFrom(IntItem.class, "m").appendByQueryObj(req).orderByAsc("id").find(IntItem.class);
+        assertEquals(List.of(88, 12034), rows.stream().map(row -> row.id).toList());
+        req.containsNameOrIdList = List.of("0203");
+        assertEquals(0L, dao.selectFrom(IntItem.class, "m").appendByQueryObj(req).count());
+    }
+
+    @Test
+    void u01_nameOrIdStringMatchesAlphanumericFragment() {
+        TextNameOrIdReq req = new TextNameOrIdReq();
+        req.containsNameOrIdList = List.of("blue", "A-12");
+        var rows = dao.selectFrom(TextItem.class, "m").appendByQueryObj(req).orderByAsc("id").find(TextItem.class);
+        assertEquals(List.of("A-12034-X", "B-88"), rows.stream().map(row -> row.id).toList());
+        req.containsNameOrIdList = List.of("2034");
+        assertEquals("A-12034-X", dao.selectFrom(TextItem.class, "m").appendByQueryObj(req).findOne(TextItem.class).id);
+    }
+
     @DaoLogicGroup(name = "visible", logicOp = DaoLogicGroup.LogicOp.OR, minConditions = 1, unless = "1=2")
     @DaoLogicGroup(name = "production", parent = "visible", logicOp = AND, minConditions = 2, unless = "1=2")
     @DaoLogicGroup(name = "sales", parent = "visible", logicOp = AND, minConditions = 2, unless = "1=2")
