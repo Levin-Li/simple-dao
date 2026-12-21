@@ -387,8 +387,17 @@ public class ${className} extends BaseService<${className}> implements ${service
         <#if classModel.isType('com.levin.commons.dao.domain.OrganizedObject')>
         Assert.isTrue(isEmpty(req.getOrgId()) || isEmpty(req.getOrgIdList()) || req.getOrgIdList().contains(req.getOrgId()), "orgId 超出可选范围");
         </#if>
+<#if publicPersonal!false>
+        req.verifyOwnership();
+</#if>
         //dao支持保存前先自动查询唯一约束，并给出错误信息
         ${entityName} entity = simpleDao.create(req, true);
+<#if publicPersonal!false>
+        if (!java.util.Objects.equals(entity.getOwnerId(), req.getOwnerId())
+                || !java.util.Objects.equals(entity.getOrgId(), req.getOrgId())
+                || !java.util.Objects.equals(entity.getTenantId(), req.getTenantId()))
+            throw new IllegalStateException("持久化归属与授权范围不一致");
+</#if>
 
 <#if pkField?exists>
         handleEvent(true, EntityOption.Action.Create, entity.get${pkField.name?cap_first}());
@@ -661,7 +670,9 @@ public class ${className} extends BaseService<${className}> implements ${service
      * @param tenantId 可为null，为 null 时加载公共${entityTitle}
      * @return
      */
-	<#if !classModel.isType('com.levin.commons.dao.domain.MultiTenantPublicObject')>@Override</#if>
+<#if !classModel.isType('com.levin.commons.dao.domain.MultiTenantPublicObject')>
+    @Override
+</#if>
     public List<${entityName}Info> loadCacheListByTenant(String tenantId, Predicate<${entityName}Info> filter) {
 
         List<${entityName}Info> dataList = getSelfProxy().getCache("T@" + null2Empty(tenantId), (key) ->

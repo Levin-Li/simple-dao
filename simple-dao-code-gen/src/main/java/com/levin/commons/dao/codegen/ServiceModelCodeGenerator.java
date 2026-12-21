@@ -672,6 +672,7 @@ public final class ServiceModelCodeGenerator {
 
         // 在生成任何文件前核对探针目标，防止错误配置被静默忽略。
         DefaultEntityProbe.validateTargets(classList, genParams == null ? null : genParams.get(DefaultEntityProbe.CONFIG_KEY));
+        PublicPersonalEntities.validate(classList, genParams == null ? null : genParams.get(PublicPersonalEntities.KEY));
 
         hasEntityClass(true);
 
@@ -1217,6 +1218,7 @@ public final class ServiceModelCodeGenerator {
                 .put("isMultiTenantObject", isMultiTenant)
                 .put("isOrganizedObject", isOrg)
                 .put("isPersonalObject", isPersonal)
+                .put("publicPersonal", PublicPersonalEntities.enabled(entityClass, entityMapping.get(PublicPersonalEntities.KEY)))
                 .put("hasRoleScopeFields", DaoLogicGroupField.forType(entityClass).stream()
                         .anyMatch(field -> field.getScopeRole() != com.levin.commons.dao.GenDaoLogicGroup.ScopeRole.NONE))
 

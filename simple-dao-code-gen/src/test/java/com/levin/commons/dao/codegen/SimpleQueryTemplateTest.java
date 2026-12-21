@@ -72,6 +72,24 @@ class SimpleQueryTemplateTest {
         assertFalse(querySource.contains("Set<String> selectColumns;"), querySource);
     }
 
+    @Test
+    void onlyOptedInModelsReceivePublicOwnershipAndReaderBinding() throws Exception {
+        FieldModel id = field("id", true, "编号");
+        for (boolean enabled : List.of(true, false)) {
+            for (String template : List.of(ServiceModelCodeGenerator.CREATE_EVT_FTL, ServiceModelCodeGenerator.SIMPLE_QUERY_EVT_FTL)) {
+                boolean create = template.equals(ServiceModelCodeGenerator.CREATE_EVT_FTL);
+                String name = (create ? "Create" : "SimpleQuery") + "SampleEntityReq";
+                Map<String, Object> model = templateParameters(name, "MultiTenantOrgPersonalReq<T>", List.of(id), id);
+                model.put("publicPersonal", enabled);
+                Path file = tempDir.resolve(name + enabled + ".java");
+                ServiceModelCodeGenerator.genFileByTemplate(template, model, file.toString());
+                String source = Files.readString(file);
+                assertEquals(enabled, source.contains(create ? "Boolean privateOwned = true" : "bindPersonalReader("));
+                assertEquals(enabled, source.contains(create ? "verifyOwnership()" : "hasPersonalReader() && !personalOnly"));
+            }
+        }
+    }
+
     private String render(String template, String className, String reqExtendClass,
                           List<FieldModel> fields, FieldModel pkField) throws Exception {
         Path output = tempDir.resolve(className + ".java");

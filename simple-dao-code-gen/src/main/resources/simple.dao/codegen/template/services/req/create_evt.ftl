@@ -59,6 +59,41 @@ public class ${className} extends ${reqExtendClass}<#if requestImplementsListStr
 
     private static final long serialVersionUID = ${serialVersionUID}L;
 
+<#if publicPersonal!false>
+    @Schema(title = "是否私有", description = "默认私有。公有时由服务端校验当前范围的维护权限")
+    @Ignore
+    private Boolean privateOwned = true;
+
+    @Ignore
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Setter(AccessLevel.NONE)
+    @Getter(AccessLevel.NONE)
+    private transient List<String> authorizedPublicScope;
+
+    /** 只允许由已鉴权的服务端调用，不能绑定请求中的身份或权限标志。 */
+    public void bindOwnership(String tenant, String org, String user, boolean mayPublish) {
+        if (user == null || user.isBlank() || tenant != null && tenant.isBlank()
+                || org != null && (org.isBlank() || tenant == null))
+            throw new IllegalArgumentException("无效的归属上下文");
+        boolean publish = Boolean.FALSE.equals(privateOwned);
+        if (publish && !mayPublish) throw new IllegalArgumentException("无权在当前范围创建公有记录");
+        setTenantId(tenant);
+        setOrgId(org);
+        setOwnerId(publish ? null : user);
+        authorizedPublicScope = publish ? Arrays.asList(tenant, org) : null;
+    }
+
+    public void verifyOwnership() {
+        if (Boolean.FALSE.equals(privateOwned)) {
+            if (!Arrays.asList(getTenantId(), getOrgId()).equals(authorizedPublicScope) || getOwnerId() != null)
+                throw new IllegalArgumentException("公有记录必须通过服务端授权");
+        } else if (getOwnerId() == null || getOwnerId().isBlank()
+                || isUnsafeContext() && !getOwnerId().equals(get_currentUserId())) {
+            throw new IllegalArgumentException("私有记录必须属于本人");
+        }
+    }
+
+</#if>
 <#list fields as field>
 <#--    <#if (field.baseType && !field.pk && (!field.lazy || field.baseType) && !field.autoGenValue)>-->
     <#if (!field.notCreate && !field.autoGenValue && !field.jpaEntity && !field.hasJpaJoinColumn())>
