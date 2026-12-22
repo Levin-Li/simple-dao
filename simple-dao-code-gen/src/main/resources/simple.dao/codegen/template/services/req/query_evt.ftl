@@ -78,6 +78,21 @@ public class ${className} extends ${reqExtendClass}<#if requestImplementsListStr
     </#list>
     List<${pkField.typeName}> ${pkField.name}List;
 
+    <#if classModel.supportsNameOrIdSearch() && !(daoLogicGroupNames![])?seq_contains("name") && !(daoLogicGroupNames![])?seq_contains(pkField.name)>
+    @Schema(title = "名称或ID", description = "多个名称或ID模糊匹配")
+    @OR(autoClose = true)
+    @Contains(E_${entityName}.name)
+        <#if pkField.typeName == "String" || pkField.typeName == "java.lang.String">
+    @Contains(E_${entityName}.${pkField.name})
+        <#else>
+    @Contains("cast(" + E_${entityName}.ALIAS_P + E_${entityName}.${pkField.name} + " as String)")
+        </#if>
+        <#list classModel.nameOrIdRbacAnnotations(pkField.name) as groupAnnotation>
+    ${groupAnnotation}
+        </#list>
+    List<String> containsNameOrIdList;
+    </#if>
+
 </#if>
 <#-- 注解宏 -->
 <#macro FieldAnnotationList field keyword = '' ignoreInjectVar = false>

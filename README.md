@@ -582,6 +582,10 @@ DTO 上也可以声明：
 
 ## 代码生成
 
+普通字符串字段的 `@Contains` 会自动逐项处理关键词列表。按整体映射的 JSON 集合要逐个匹配候选值时，参见[什么时候使用 `@ForceSplitCondition`](manual.md#force-split-condition)。
+
+对同时实现 `NamedObject` 和 `Identifiable`、名称与单一字符串或数字主键分开的实体，查询模板支持 `req.setContainsNameOrIdList(List.of("测试", "203"))`，名称或 ID 包含任一关键词即可匹配。详见[多关键词查询](manual.md#按名称或-id-搜索多个关键词)。
+
 查询对象模板仅对 `java.time.LocalDate` 字段额外生成同名 `@Eq` 精确相等条件，并保留 `betweenXxx`、`gteXxx`、`lteXxx` 范围条件；其他日期／时间类型维持范围条件。
 
 `simple-dao-codegen` 是 Maven 插件，可以基于实体生成默认服务、默认控制器、请求对象和项目模板。查询请求会同时生成自限定泛型的 `SimpleQuery<实体名>Req<T>` 与继承它的 `Query<实体名>Req`：前者承载通用排序和选择列，并保持链式调用的实际子类类型；后者补充实体字段条件。两者从实体专属 `XxxBaseRequest` 继承分组过滤字段。

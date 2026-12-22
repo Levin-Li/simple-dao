@@ -233,6 +233,10 @@ class GeneratedScopeJpaExecutionTest {
         try (var generated = Files.walk(output.resolve("services"))) {
             sources.addAll(generated.filter(p -> p.toString().endsWith(".java")).toList());
         }
+        compileSources(output, sources);
+    }
+
+    static void compileSources(Path output, List<Path> sources) throws Exception {
         Path compiled = output.resolve("compiled");
         Files.createDirectories(compiled);
         var compiler = ToolProvider.getSystemJavaCompiler();
@@ -244,7 +248,7 @@ class GeneratedScopeJpaExecutionTest {
         }
     }
 
-    private static Path write(Path root, String relative, String source) throws Exception {
+    static Path write(Path root, String relative, String source) throws Exception {
         Path file = root.resolve(relative);
         Files.createDirectories(file.getParent());
         Files.writeString(file, source);
@@ -329,7 +333,7 @@ class GeneratedScopeJpaExecutionTest {
         }
     }
 
-    private static MiniDao miniDao() {
+    static MiniDao miniDao() {
         return (MiniDao) Proxy.newProxyInstance(GeneratedScopeJpaExecutionTest.class.getClassLoader(),
                 new Class[]{MiniDao.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getParamPlaceholder")) return ":?";

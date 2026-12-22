@@ -1,5 +1,7 @@
 # Repository Instructions
 
+组合查询生成恢复：[需求](openspec/changes/c20261222-1759-restore-name-id/proposal.md)、[分支溯源和设计](openspec/changes/c20261222-1759-restore-name-id/design.md)、[验收](openspec/changes/c20261222-1759-restore-name-id/specs/name-id-search/spec.md)、[任务](openspec/changes/c20261222-1759-restore-name-id/tasks.md)。
+
 生成器 Java 17 解析修复：[需求](openspec/changes/c20261210-2145-codegen-java17-parsing/proposal.md)、[验收规范](openspec/changes/c20261210-2145-codegen-java17-parsing/specs/codegen-java17/spec.md)、[任务](openspec/changes/c20261210-2145-codegen-java17-parsing/tasks.md)。
 
 生成服务查询参数注释：[需求](openspec/changes/c20261119-2039-select-query-extra-conditions/proposal.md)、[验收规范](openspec/changes/c20261119-2039-select-query-extra-conditions/specs/select-query-extra-conditions/spec.md)、[任务](openspec/changes/c20261119-2039-select-query-extra-conditions/tasks.md)、[实现与验证](openspec/changes/c20261119-2039-select-query-extra-conditions/implementation.md)。
