@@ -7,6 +7,7 @@ import com.levin.commons.dao.codegen.model.FieldModel;
 import com.levin.commons.dao.domain.NamedObject;
 import com.levin.commons.dao.support.SelectDaoImpl;
 import com.levin.commons.service.domain.Identifiable;
+import com.levin.commons.rbac.RbacDataAttrGroup;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.persistence.*;
 import org.hibernate.boot.MetadataSources;
@@ -43,6 +44,26 @@ public class NameOrIdQueryTest {
     @Entity public static class LongRow extends Row {
         @Id public Long id;
         public Long getId() { return id; }
+    }
+
+    static class ExistingSearch extends TextRow {
+        public List<String> containsNameOrIdList;
+    }
+
+    @RbacDataAttrGroup(name = "名称权限", attrList = "name")
+    @RbacDataAttrGroup(name = "身份权限", attrList = "id")
+    static class RestrictedRow extends TextRow {}
+
+    @Test
+    void existingFieldWinsAndCombinedQueryKeepsBothPermissionGroups() {
+        assertFalse(new ClassModel(ExistingSearch.class).setFieldModels(fields(ExistingSearch.class))
+                .supportsNameOrIdSearch());
+        var restricted = new ClassModel(RestrictedRow.class).setFieldModels(fields(RestrictedRow.class));
+        assertTrue(restricted.supportsNameOrIdSearch());
+        var groups = restricted.nameOrIdRbacAnnotations("id");
+        assertEquals(2, groups.size());
+        assertTrue(groups.stream().anyMatch(group -> group.contains("名称权限")));
+        assertTrue(groups.stream().anyMatch(group -> group.contains("身份权限")));
     }
 
     private static List<FieldModel> fields(Class<?> type) {

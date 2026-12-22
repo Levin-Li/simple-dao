@@ -58,3 +58,7 @@ mvn -pl simple-dao-examples -am -Dtest=DaoExamplesTest,DaoJsonExamplesTest,DaoQu
 属性分组常量引用：[需求](openspec/changes/c20261117-0200-rbac-group-constant-reference/proposal.md)、[验收规范](openspec/changes/c20261117-0200-rbac-group-constant-reference/specs/codegen/spec.md)、[任务](openspec/changes/c20261117-0200-rbac-group-constant-reference/tasks.md)。
 
 关联列字段常量：[模板规范](simple-dao-code-gen/src/main/resources/simple.dao/codegen/template/entity/实体类开发规范.md)、[验收规范](openspec/changes/c20261117-1333-join-column-field-constant-guidance/specs/simple-dao-codegen/spec.md)、[任务](openspec/changes/c20261117-1333-join-column-field-constant-guidance/tasks.md)。
+
+[公开、共享与私有设置指南](simple-dao-code-gen/src/main/resources/公开共享与私有设置指南.md)，见[设计](openspec/changes/c20261221-1512-public-personal-settings/design.md)、[验收](openspec/changes/c20261221-1512-public-personal-settings/specs/public-personal-settings/spec.md)及[任务](openspec/changes/c20261221-1512-public-personal-settings/tasks.md)。
+
+4.3.0 生成器输出兼容性：[需求](openspec/changes/c20261222-1859-codegen-43-parity/proposal.md)、[设计](openspec/changes/c20261222-1859-codegen-43-parity/design.md)、[验收](openspec/changes/c20261222-1859-codegen-43-parity/specs/codegen-43-parity/spec.md)、[任务](openspec/changes/c20261222-1859-codegen-43-parity/tasks.md)。

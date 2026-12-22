@@ -73,6 +73,66 @@ public class ${className}<T extends ${className}<T>> extends ${reqExtendClass}<#
     private static final long serialVersionUID = ${serialVersionUID}L;
 
 
+<#if publicPersonal!false>
+    // 未绑定时保留原始个人边界。绑定后按本人或无拥有者查询，禁止从 HTTP 绑定读取者。
+    @JsonIgnore
+    @Setter(AccessLevel.NONE)
+    @OR(autoClose = true, condition = "hasPersonalReader()")
+    @Eq(value = "ownerId", condition = "hasPersonalReader()")
+    @IsNull(value = "ownerId", condition = "hasPersonalReader() && !personalOnly")
+    @SimpleOrderBy(order = Integer.MIN_VALUE, condition = "hasPersonalReader()",
+            expr = "'case when " + E_${entityName}.ALIAS + ".ownerId is not null then 0 when "
+                    + E_${entityName}.ALIAS + ".orgId is not null then 1 when "
+                    + E_${entityName}.ALIAS + ".tenantId is not null then 2 else 3 end asc'")
+    private String personalReader;
+
+    @Ignore
+    @Schema(title = "仅查询本人私有记录")
+    private boolean personalOnly;
+
+    public boolean hasPersonalReader() {
+        return personalReader != null;
+    }
+
+    /** 可信入口绑定当前身份。使用精确组织，不能让授权组织列表扩大公有范围。 */
+    public void bindPersonalReader(String tenant, String org, String user) {
+        if (user == null || user.isBlank() || tenant != null && tenant.isBlank()
+                || org != null && (org.isBlank() || tenant == null))
+            throw new IllegalArgumentException("无效的读取上下文");
+        setTenantId(tenant);
+        setOrgId(org);
+        setOrgIdList(org == null ? List.of() : List.of(org));
+        setOwnerId(user);
+        setOwnerIdList(List.of(user));
+        personalReader = user;
+        isContainsPublicData = true;
+        isContainsOrgPublicData = true;
+        enableDefaultOrderBy = false;
+    }
+
+    @Override public boolean ownerIdListCondition(boolean query, boolean delete) {
+        return !(query && hasPersonalReader()) && super.ownerIdListCondition(query, delete);
+    }
+
+    @Override public boolean ownerIdCondition(boolean query, boolean delete) {
+        return !(query && hasPersonalReader()) && super.ownerIdCondition(query, delete);
+    }
+
+    @Override public boolean tenantIsNullCondition(boolean query) {
+        if (query && hasPersonalReader() && tenantId == null) return true;
+        return super.tenantIsNullCondition(query);
+    }
+
+    @Override public boolean orgDataCondition(boolean query, boolean publicData) {
+        if (query && hasPersonalReader()) return publicData;
+        return super.orgDataCondition(query, publicData);
+    }
+
+    @Override protected void checkOrgScopeParam() {
+        if (!hasPersonalReader() || orgId != null) super.checkOrgScopeParam();
+    }
+
+</#if>
 <#if classModel.isType('com.levin.commons.dao.domain.MultiTenantPublicObject')>
     @Schema(title = "是否包含平台公共数据")
     @Ignore
