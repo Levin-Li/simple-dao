@@ -1,6 +1,6 @@
 # Simple DAO 项目使用手册
 
-本手册记录 4.x 行为。准备迁移时请先看 [6.0 用户手册第一稿](docs/simple-dao-6-guide.md#迁移对照)，尤其注意裸 `@OR`、`@AND` 的作用范围变化。可通过[多个名称或ID模糊匹配](docs/simple-dao-6-guide.md#多个名称或id模糊匹配)查看字段内 OR 与外层筛选的组合。
+本手册的依赖和生成命令对应 6.0.0 分支，部分历史示例记录 4.x 行为。准备迁移时请先看 [6.0 用户手册第一稿](docs/simple-dao-6-guide.md#迁移对照)，尤其注意裸 `@OR`、`@AND` 的作用范围变化。可通过[多个名称或ID模糊匹配](docs/simple-dao-6-guide.md#多个名称或id模糊匹配)查看字段内 OR 与外层筛选的组合。
 
 本文档面向两类读者：
 
@@ -77,12 +77,12 @@ public class UserQueryService {
 | `simple-dao-examples` | 示例实体、DTO、Repository、测试用例。建议把它当成“可搜索的使用手册”。 |
 | `simple-dao-code-gen-example` | 代码生成插件示例项目。 |
 
-4.3.0 分支根 `pom.xml` 中的关键版本：
+6.0.0 分支根 `pom.xml` 中的关键版本：
 
 ```xml
-<revision>4.3.0-SNAPSHOT</revision>
+<revision>6.0.0-SNAPSHOT</revision>
 <spring-boot.version>4.0.5</spring-boot.version>
-<maven.compiler.release>17</maven.compiler.release>
+<maven.compiler.release>25</maven.compiler.release>
 ```
 
 4.x 以 Java 17 为目标字节码版本。切换到 6.0.0 分支后，构建和运行均要求 JDK 25 或更高版本。
@@ -104,7 +104,7 @@ public class UserQueryService {
 <dependency>
     <groupId>com.github.Levin-Li.simple-dao</groupId>
     <artifactId>simple-dao-jpa-starter</artifactId>
-    <version>4.3.0-SNAPSHOT</version>
+    <version>6.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -114,7 +114,7 @@ public class UserQueryService {
 <dependency>
     <groupId>com.levin.commons</groupId>
     <artifactId>simple-dao-jpa-starter</artifactId>
-    <version>4.3.0-SNAPSHOT</version>
+    <version>6.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -4324,7 +4324,7 @@ public void delete(Long id) {
         <spring-boot.version>4.0.5</spring-boot.version>
 
         <levin.simple-dao.groupId>com.levin.commons</levin.simple-dao.groupId>
-        <levin.simple-dao.version>4.3.0-SNAPSHOT</levin.simple-dao.version>
+        <levin.simple-dao.version>6.0.0-SNAPSHOT</levin.simple-dao.version>
 
         <levin.service-support.groupId>com.levin.commons</levin.service-support.groupId>
         <levin.service-support.version>2.0.0-SNAPSHOT</levin.service-support.version>
@@ -4453,7 +4453,7 @@ service.batchUpdate(setReq,
 ```bash
 cd <实体模块目录>
 mvn compile
-mvn com.levin.commons:simple-dao-codegen:4.3.0-SNAPSHOT:gen-code
+mvn com.levin.commons:simple-dao-codegen:6.0.0-SNAPSHOT:gen-code
 ```
 
 如果通过 JitPack 坐标使用插件，`groupId` 需要按项目实际配置调整。
@@ -4478,7 +4478,7 @@ mvn com.levin.commons:simple-dao-codegen:4.3.0-SNAPSHOT:gen-code
 在一个空 Maven 项目中配置好插件后，可以执行：
 
 ```bash
-mvn com.levin.commons:simple-dao-codegen:4.3.0-SNAPSHOT:gen-demo-project-template
+mvn com.levin.commons:simple-dao-codegen:6.0.0-SNAPSHOT:gen-demo-project-template
 ```
 
 插件会生成示例实体模块、基础目录、模板说明等。之后刷新 Maven 项目，再按“编译实体模块 -> gen-code”的顺序继续。

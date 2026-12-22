@@ -2,6 +2,8 @@
 
 **6.0.0 环境要求**　构建和运行均需 JDK 25 或更高版本。Maven 使用 `--release 25` 编译，无需启用预览功能。
 
+本分支的 DAO 模块和生成器统一使用 `6.0.0-SNAPSHOT`。尚未发布时，先在本地从仓库根构建所需模块。首次检出若缺少 `simple-dao-code-gen-example/pom.xml`，从 `simple-dao-code-gen/template/pom.xml` 复制到该位置。切换分支后请核实示例 POM 中的 `levin.simple-dao.version`，保留自己的示例工程设置。现有 4.3 应用继续使用 4.3.0 分支，无需随本次调整升级。
+
 这份文档面向第一次接入 Simple DAO 的开发者。目标不是讲完所有能力，而是让你在一个 Spring Boot + JPA 项目里快速跑通：
 
 1. 引入依赖。
@@ -45,7 +47,7 @@
         <spring-boot.version>4.0.5</spring-boot.version>
 
         <levin.simple-dao.groupId>com.levin.commons</levin.simple-dao.groupId>
-        <levin.simple-dao.version>4.3.0-SNAPSHOT</levin.simple-dao.version>
+        <levin.simple-dao.version>6.0.0-SNAPSHOT</levin.simple-dao.version>
 
         <levin.service-support.groupId>com.levin.commons</levin.service-support.groupId>
         <levin.service-support.version>2.0.0-SNAPSHOT</levin.service-support.version>

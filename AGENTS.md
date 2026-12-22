@@ -1,5 +1,7 @@
 # Repository Instructions
 
+6.0.0 分支使用独立的 6.0.0-SNAPSHOT 坐标。见[需求](openspec/changes/c20261222-1906-isolate-dao-6-version/proposal.md)、[设计](openspec/changes/c20261222-1906-isolate-dao-6-version/design.md)、[验收](openspec/changes/c20261222-1906-isolate-dao-6-version/specs/maven-version-isolation/spec.md)、[任务](openspec/changes/c20261222-1906-isolate-dao-6-version/tasks.md)和[版本回归测试](simple-dao-code-gen/src/test/java/com/levin/commons/dao/codegen/MavenVersionIsolationTest.java)。
+
 组合查询生成恢复：[需求](openspec/changes/c20261222-1759-restore-name-id/proposal.md)、[分支溯源和设计](openspec/changes/c20261222-1759-restore-name-id/design.md)、[验收](openspec/changes/c20261222-1759-restore-name-id/specs/name-id-search/spec.md)、[任务](openspec/changes/c20261222-1759-restore-name-id/tasks.md)。
 
 生成器 Java 17 解析修复：[需求](openspec/changes/c20261210-2145-codegen-java17-parsing/proposal.md)、[验收规范](openspec/changes/c20261210-2145-codegen-java17-parsing/specs/codegen-java17/spec.md)、[任务](openspec/changes/c20261210-2145-codegen-java17-parsing/tasks.md)。

@@ -2,6 +2,8 @@
 
 **6.0.0 环境要求**　构建和运行均需 JDK 25 或更高版本。Maven 使用 `--release 25` 编译，无需启用预览功能。
 
+本分支的 DAO 模块和生成器统一使用 `6.0.0-SNAPSHOT`。尚未发布时，先在本地从仓库根构建所需模块。首次检出若缺少 `simple-dao-code-gen-example/pom.xml`，从 `simple-dao-code-gen/template/pom.xml` 复制到该位置。切换分支后请核实示例 POM 中的 `levin.simple-dao.version`，保留自己的示例工程设置。现有 4.3 应用继续使用 4.3.0 分支，无需随本次调整升级。
+
 **[6.0 用户手册 · 设计第一稿](docs/simple-dao-6-guide.md)** 从两个筛选条件开始，逐步学会多列搜索、[多个名称或ID模糊匹配](docs/simple-dao-6-guide.md#多个名称或id模糊匹配)、分页和查询扩展。6.0 尚未发布，当前可运行的用法见 [4.x 手册](manual.md)。
 
 **[JSON 场景速查](docs/simple-dao-6-guide.md#json-场景速查)** 覆盖实体映射、数组筛选、空值、报表和乐观锁更新。例如用 `@Eq(value = "profile", jsonPath = "$.city")` 筛选城市。6.0 分支的通用投影优先返回标量，迁移前请检查下游是否重复解码。各场景的[验证范围](docs/simple-dao-6-guide.md#json-排查与验证)见手册。
@@ -465,7 +467,7 @@ Simple DAO 不试图替代所有数据库访问方案。它最适合：
 <dependency>
     <groupId>com.github.Levin-Li.simple-dao</groupId>
     <artifactId>simple-dao-jpa-starter</artifactId>
-    <version>4.3.0-SNAPSHOT</version>
+    <version>6.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -475,7 +477,7 @@ Simple DAO 不试图替代所有数据库访问方案。它最适合：
 <dependency>
     <groupId>com.levin.commons</groupId>
     <artifactId>simple-dao-jpa-starter</artifactId>
-    <version>4.3.0-SNAPSHOT</version>
+    <version>6.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -621,7 +623,7 @@ DTO 上也可以声明：
         <spring-boot.version>4.0.5</spring-boot.version>
 
         <levin.simple-dao.groupId>com.levin.commons</levin.simple-dao.groupId>
-        <levin.simple-dao.version>4.3.0-SNAPSHOT</levin.simple-dao.version>
+        <levin.simple-dao.version>6.0.0-SNAPSHOT</levin.simple-dao.version>
 
         <levin.service-support.groupId>com.levin.commons</levin.service-support.groupId>
         <levin.service-support.version>2.0.0-SNAPSHOT</levin.service-support.version>
@@ -703,7 +705,7 @@ DTO 上也可以声明：
 ```bash
 cd <实体模块目录>
 mvn compile
-mvn com.levin.commons:simple-dao-codegen:4.3.0-SNAPSHOT:gen-code
+mvn com.levin.commons:simple-dao-codegen:6.0.0-SNAPSHOT:gen-code
 ```
 
 生成目录中如果存在 `code-gen.md`，表示该目录归生成器维护，不应手工修改。详细规则见：[manual.md - 代码生成工作流](./manual.md#17-代码生成工作流)。
