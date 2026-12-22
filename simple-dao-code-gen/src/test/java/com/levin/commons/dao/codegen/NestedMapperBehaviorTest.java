@@ -156,6 +156,7 @@ class NestedMapperBehaviorTest {
                 + " private java.util.Map<String,Object> ext;"
                 + " private java.util.Map<String,Value> children;"
                 + " public java.util.Date getOccurred(){ return occurred; }"
+                + " public Boolean getDisabled(){ return disabled; }"
                 + " public boolean isDisabled(){ return Boolean.TRUE.equals(disabled); }"
                 + " public void setDisabled(Boolean disabled){ this.disabled=disabled; }"
                 + " public Boolean disabledValue(){ return disabled; }"

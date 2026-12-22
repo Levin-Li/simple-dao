@@ -603,6 +603,38 @@ class LazyMapperTemplateTest {
         public void setDisabled(Boolean disabled) { this.disabled = disabled; }
     }
 
+    public static class DualAccessors {
+        private Boolean disabled;
+        public boolean isDisabled() { return Boolean.TRUE.equals(disabled); }
+        public Boolean getDisabled() { return disabled; }
+        public void setDisabled(Boolean value) { disabled = value; }
+    }
+
+    public static class ReverseAccessors {
+        private Boolean disabled;
+        public Boolean getDisabled() { return disabled; }
+        public boolean isDisabled() { return Boolean.TRUE.equals(disabled); }
+        public ReverseAccessors setDisabled(Boolean value) { disabled = value; return this; }
+    }
+
+    public static class BoxedOnly {
+        private Boolean disabled;
+        public Boolean getDisabled() { return disabled; }
+        public void setDisabled(Boolean value) { disabled = value; }
+    }
+
+    @Test
+    void nullableBooleanWithBothReadersAlwaysUsesRawCopy() {
+        var models = ServiceModelCodeGenerator.valueCopyModels(
+                List.of(DualAccessors.class, ReverseAccessors.class, BoxedOnly.class));
+        for (var model : models.subList(0, 2)) {
+            assertEquals(List.of(Map.of("name", "disabled", "typeName", "java.lang.Boolean", "kind", "direct")),
+                    model.get("inaccessibleProperties"));
+            assertEquals(List.of(), model.get("overloadedProperties"));
+        }
+        assertEquals(List.of(), models.get(2).get("inaccessibleProperties"));
+    }
+
     public static class UnsupportedMutableValue {
         Object payload;
         public Object getPayload() { return payload; }

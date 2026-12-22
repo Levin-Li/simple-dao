@@ -1909,7 +1909,11 @@ public final class ServiceModelCodeGenerator {
                     throw new IllegalStateException("No safe static copy for value property type: "
                             + Object.class.getName() + " in " + getter);
                 }
-                if (!exactSetter && backingField != null) {
+                // 可空布尔值可能同时声明 getX() 与 isX()。描述器选择随反射顺序变化，
+                // 统一复制原字段，避免 isX() 将 null 压成 false。
+                boolean rawBoolean = backingField != null && backingField.getType() == Boolean.class
+                        && hasPrimitiveBooleanReader(valueType, descriptor.getName());
+                if (backingField != null && (!exactSetter || rawBoolean)) {
                     if (Modifier.isFinal(backingField.getModifiers())) {
                         throw new IllegalStateException("Cannot safely copy value property: " + getter);
                     }
@@ -1919,7 +1923,7 @@ public final class ServiceModelCodeGenerator {
                     property.put("typeName", backingField.getType().getCanonicalName());
                     inaccessibleProperties.add(property);
                 }
-                if (setters.size() > 1 && exactSetter) {
+                if (setters.size() > 1 && exactSetter && !rawBoolean) {
                     Map<String, String> property = new LinkedHashMap<>(staticValueCopy(
                             getter.getReturnType(), types));
                     property.put("name", descriptor.getName());
@@ -1951,6 +1955,12 @@ public final class ServiceModelCodeGenerator {
                     "qualifiedProperties", qualifiedProperties));
         }
         return models;
+    }
+
+    private static boolean hasPrimitiveBooleanReader(Class<?> valueType, String property) {
+        Method reader = ReflectionUtils.findMethod(valueType, "is" + StringUtils.capitalize(property));
+        return reader != null && reader.getReturnType() == boolean.class
+                && Modifier.isPublic(reader.getModifiers()) && !Modifier.isStatic(reader.getModifiers());
     }
 
     private static Map<String, String> staticValueCopy(Class<?> type, List<Class<?>> knownTypes) {
